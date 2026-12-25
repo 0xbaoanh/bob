@@ -2218,6 +2218,11 @@ struct Ctx<'a> {
     hair: Bvh, // the strands of all coats
     air: Air,
     fall: Rows, // the flakes or drops in the picture (see `drift`)
+    /// What light leaves the spots of the scene that light from others falls on, for each the sums of three colours
+    /// and how many they are of. The first pass over a picture fills it, `known` then: the paths of the second end there.
+    /// Sums of whole numbers are the same in any order.
+    spots: Vec<AtomicUsize>,
+    known: bool,
 }
 
 /// `Surf::on` counts the pieces of strands from here.
@@ -2229,6 +2234,34 @@ const AIR: usize = 1 << 50;
 const FLAKE: u32 = u32::MAX;
 
 impl<'a> Ctx<'a> {
+    /// The spot around `p`, faced `n`, for light that came from `far` off: its place in `spots`, and a mark, as others
+    /// may share that. What is near is seen finely, so that no light gets through a thin wall.
+    #[inline(never)]
+    fn spot(&self, p: V3, n: V3, far: Real) -> (usize, usize) {
+        // The size is a power of two.
+        let e = fmax(far * 0.1, rl(1e-9)).get().to_bits() >> 52 & 2047;
+        let k = f64::from_bits((2046 - e.min(2045)) << 52);
+        let mut h = e;
+        for (p, n) in [(p.x, n.x), (p.y, n.y), (p.z, n.z)] {
+            // Walls like to lie on whole numbers.
+            for v in [p * k + 0.371, n * 1.4 + 0.5] {
+                h = (h ^ v.floor().to_i64_in() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                h ^= h >> 29;
+            }
+        }
+        ((h as usize).modulo(self.spots.len() / 4).times(4), (h >> 52) as usize)
+    }
+
+    /// The light that `spot` gives off, if enough paths know.
+    fn light(&self, (at, mark): (usize, usize)) -> Option<V3> {
+        let of = |k: usize| self.spots.at(at.plus(k)).load(Ordering::Relaxed);
+        let n = of(3) >> 40;
+        if n < 16 || of(3) != n.wrapping_mul(1 << 40 | mark) {
+            return None;
+        }
+        Some(v3(rl(of(0).f64()), rl(of(1).f64()), rl(of(2).f64())).mul(rl(1.0) / (n.f64_in() * 65536.0)))
+    }
+
     /// The (u, v) where a ray `fp` metres wide met a surface, with how much of the picture that
     /// covers, and the directions of u and v on the surface; zeros where it has no UVs.
     fn uv(&self, mat: usize, on: (usize, Real, Real), fp: Real) -> [V3; 3] {
@@ -2561,6 +2594,7 @@ fn trace(c: &Ctx, mut o: V3, mut d: V3, rng: &mut Rng, st: &mut Stack) -> (V3, V
     let mut np = 0usize;
     let mut splits = 0usize;
     let mut far = rl(-1.0);
+    let mut note = None; // the spot that this path tells of, the light before it and what is left of what comes from it
     loop {
     let mut passes = 0usize;
     let mut seg_t = rl(0.0);
@@ -2819,6 +2853,18 @@ fn trace(c: &Ctx, mut o: V3, mut d: V3, rng: &mut Rng, st: &mut Stack) -> (V3, V
                 beta = beta.mul(1.0 / (1.0 - 0.5 * sw));
             }
         }
+        // Light that has been scattered widely ends where it is known what comes from there.
+        if blur > rl(0.0) && m.lam == 0 && !c.spots.is_empty() {
+            let at = c.spot(sp, sng, th);
+            let by = beta.hadamard(m.base.add(V3::splat(rl(0.04))));
+            if let (Some(v), true) = (c.light(at), c.known) {
+                l = l.add(by.hadamard(v));
+                break;
+            }
+            if bounce == 1 && np == 0 && !c.known {
+                note = Some((at, l, by));
+            }
+        }
         // Direct lighting (next-event estimation), MIS against BSDF sampling.
         let lp = lobe_probs(&m, n.dot(wo));
         let eps = 1e-5 * (1.0 + sp.len());
@@ -2988,6 +3034,13 @@ fn trace(c: &Ctx, mut o: V3, mut d: V3, rng: &mut Rng, st: &mut Stack) -> (V3, V
     after_opaque = false;
     blur = rl(0.0);
     guide = false;
+    }
+    if let Some(((at, mark), was, by)) = note {
+        let v = l.sub(was);
+        for (k, v) in [v.x / by.x, v.y / by.y, v.z / by.z].into_iter().enumerate() {
+            c.spots.at(at.plus(k)).fetch_add((clamp(v, rl(0.0), rl(1000.0)) * 65536.0).to_usize(), Ordering::Relaxed);
+        }
+        c.spots.at(at.plus(3)).fetch_add(1 << 40 | mark, Ordering::Relaxed);
     }
     (l, albedo, normal, far)
 }
@@ -3790,7 +3843,7 @@ fn lack(t: &Rows, w: usize, some: usize, spp: usize, exp: Real, y: usize) -> Vec
         // The variance of one sample.
         let v = sum.y * exp * exp * some.f64() / (sum.x * exp + sum.z * 0.05);
         // Where all is noise, what differs from place to place is chance.
-        let k = (fmin(v, rl(0.2)) / (sum.z + 1.0)).sqrt();
+        let k = fmin(v, rl(0.2)).sqrt() / (sum.z + 1.0);
         // A sample of fur (see `denoise`) takes longer than others.
         let k = if *t.at(y).at(x.plus(w.times(8))) > 9.0 { k * 0.6 } else { k };
         *out.at_mut(x) = k.to_f32();
@@ -3802,10 +3855,17 @@ fn lack(t: &Rows, w: usize, some: usize, spp: usize, exp: Real, y: usize) -> Vec
 
 /// The rows in two passes: the first tells how many samples each pixel gets in the second. A film's first
 /// is short, and a lone picture gets a tenth fewer in the second.
-fn two_passes(ctx: &Ctx, cam: &Cam, seed: u64, w: usize, h: usize, spp: usize, aspect: Real, threads: usize, film: bool) -> Rows {
-    let (some, part) = if film { (SOME, rl(1.0)) } else { (spp / 3, rl(0.9)) };
+fn two_passes(ctx: &mut Ctx, cam: &Cam, seed: u64, w: usize, h: usize, spp: usize, aspect: Real, threads: usize, film: bool) -> Rows {
+    let (some, part) = if film { (SOME, rl(1.0)) } else { (spp / 5 + 2, rl(0.77)) };
+    if !film {
+        for _ in 0..w.times(h).min(1 << 17).times(8) {
+            calm();
+            ctx.spots.put(AtomicUsize::new(0));
+        }
+    }
     let rows = trace_rows(ctx, cam, seed, w, h, some, aspect, threads, None, rl(0.0));
     let more = par_rows(h, 1, threads, &Work::Lack(&rows, w, some, spp, ctx.exp));
+    ctx.known = true;
     let mut sum = V3::zero();
     for r in &more {
         sum = sum.add(pixel(r, w, 1));
@@ -3813,6 +3873,7 @@ fn two_passes(ctx: &Ctx, cam: &Cam, seed: u64, w: usize, h: usize, spp: usize, a
     let rows = Mutex::new(rows);
     let out = trace_rows(ctx, cam, seed, w, h, some, aspect, threads, Some((&rows, &more)), part * sum.x / (sum.y + 1e-30));
     discard(more);
+    discard(std::mem::take(&mut ctx.spots));
     out
 }
 
@@ -4258,7 +4319,7 @@ pub fn render(sc: &Scene, parts: &Vec<&Mesh>, clock: &(dyn Fn(std::time::Instant
     }
     // Light crosses a glass of water through six surfaces or more before it reaches a lamp.
     let bounces = if rs.deep && mats.iter().any(|m| m.transmission > rl(0.5)) { 12 } else { rs.bounces };
-    let mut ctx = Ctx { bvh: &bvh, mats: &mats, lights: &rlights, world: &world, ground, bounces, clamp: rs.clamp, opaque: &opaque, tex: &tex, emit_tri: Vec::new(), emit_cdf: Vec::new(), emit_near: Vec::new(), exp: rl(1.0), few: if rs.frames > rl(1.0) { 16 } else { 8 }, emit_total: rl(0.0), pix: cam.tan_half * 2.0 / h.f64_in(), env: &env, edges: &edges, imgs: &sc.images, clear: rs.transparent, part: false, hair: Bvh::build(Vec::new(), Vec::new(), true, 1), air: Air { unit, ..sc.air }, fall: Vec::new() };
+    let mut ctx = Ctx { bvh: &bvh, mats: &mats, lights: &rlights, world: &world, ground, bounces, clamp: rs.clamp, opaque: &opaque, tex: &tex, emit_tri: Vec::new(), emit_cdf: Vec::new(), emit_near: Vec::new(), exp: rl(1.0), few: if rs.frames > rl(1.0) { 16 } else { 8 }, emit_total: rl(0.0), pix: cam.tan_half * 2.0 / h.f64_in(), env: &env, edges: &edges, imgs: &sc.images, clear: rs.transparent, part: false, hair: Bvh::build(Vec::new(), Vec::new(), true, 1), air: Air { unit, ..sc.air }, fall: Vec::new(), spots: Vec::new(), known: false };
     if sc.furry() {
         grow(&mut ctx, &cam, if rs.fast { 0 } else { threads });
     }
@@ -4305,14 +4366,13 @@ pub fn render(sc: &Scene, parts: &Vec<&Mesh>, clock: &(dyn Fn(std::time::Instant
     ctx.exp = if rs.denoise && spp < 4096 { rl(exp) } else { rl(0.0) };
     // Render rows interleaved across threads.
     if !rs.fast {
-        let ctx_ref = &ctx;
         let cam_ref = &cam;
         let seed = sc.render.seed.wrapping_add((moment as u64).wrapping_mul(0x5851_F42D_4C95_7F2D));
         // A third of fewer than 32 tells a lone picture too little.
         let traced = if ctx.exp > rl(0.0) && spp > (if held.film { SOME } else { 31 }) && !rs.transparent && moment == 0 && last && ctx.fall.is_empty() {
-            two_passes(ctx_ref, cam_ref, seed, w, h, spp, aspect, threads, held.film)
+            two_passes(&mut ctx, cam_ref, seed, w, h, spp, aspect, threads, held.film)
         } else {
-            trace_rows(ctx_ref, cam_ref, seed, w, h, spp, aspect, threads, None, rl(0.0))
+            trace_rows(&ctx, cam_ref, seed, w, h, spp, aspect, threads, None, rl(0.0))
         };
         discard(std::mem::replace(&mut rows, traced));
     }
