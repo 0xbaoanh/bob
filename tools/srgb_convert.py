@@ -19,7 +19,7 @@ ANY = {"color", "color2", "emissive", "edge", "sss_color", "fog_color", "sun_col
 SKY = {"top", "horizon", "bottom", "glow"}
 GAP = r"(?:\s|#.*\n)*"
 NUMBER = r"-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
-NUM = re.compile(GAP + "(" + NUMBER + ")" + GAP + "$")
+NUM = re.compile(GAP + "(?:[rgb]" + GAP + "=" + GAP + ")?(" + NUMBER + ")" + GAP + "$")
 STR = re.compile(r"\"[^\"]*\"|'[^']*'")
 ARG_TOKEN = re.compile(STR.pattern + r"|#.*|[][(){},]")
 # What follows a value that is only a part of an expression, as in (r, g, b) * k.
@@ -120,9 +120,12 @@ def convert(text, name):
                 items, j = arguments(text, rest)
                 # color(r, g, b[, a]) or color(part, r, g, b[, a]) or color((r, g, b))
                 # After a pipe the part is implicit, even when red is an expression.
-                k = 1 if not piped and len(items) >= 4 and not NUM.match(items[0]) else 0
-                if len(items) - k >= 3:
-                    items[k:k + 3] = conv_items(items[k:k + 3], f"line {line}", warn)
+                # alpha= and part= can stand anywhere between the three numbers.
+                at = [a for a, it in enumerate(items) if not re.match(GAP + r"(alpha|part)\b" + GAP + "=(?!=)", it)]
+                at = at[1 if not piped and len(at) >= 4 and not NUM.match(items[at[0]]) else 0:][:3]
+                if len(at) == 3:
+                    for a, it in zip(at, conv_items([items[a] for a in at], f"line {line}", warn)):
+                        items[a] = it
                     out.append(text[i:rest + 1] + ",".join(items) + ")")
                     line += text[i:j + 1].count("\n")
                     i = j + 1
