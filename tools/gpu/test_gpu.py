@@ -140,6 +140,18 @@ class Gpu(unittest.TestCase):
                 self.assertIn("cup_0001.png", rows[1]["error"])
                 self.assertEqual(rows[1]["script"], f"{second}.pipe")
 
+    def test_batch_with_names_that_differ_in_case(self):
+        with TemporaryDirectory() as d:
+            for name, width in (("Cup.pipe", 16), ("cup.pipe", 32), ("tail.pipe", 16)):
+                (Path(d) / name).write_text(f"render(size=({width},16),spp=1)\np=box(1)\n")
+            if len(list(Path(d).iterdir())) < 3:
+                self.skipTest("one file on this disk")
+            (Path(d) / "out").mkdir()
+            r = subprocess.run([BOB, "eval", "Cup.pipe", "cup.pipe", "tail.pipe", "--gpu", "--out-dir", "out", "--ext", "png"], text=True, capture_output=True, cwd=d)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            wide = {p.name: len(unpack(p.read_bytes())) // 16 for p in Path(d, "out").iterdir()}
+            self.assertEqual(wide, {"Cup.png": 16, "cup.png": 32, "tail.png": 16})
+
     def test_batch_keeps_a_script_named_like_an_option_value(self):
         with TemporaryDirectory() as d:
             names = ["png", "cup.pipe", "tail.pipe"]

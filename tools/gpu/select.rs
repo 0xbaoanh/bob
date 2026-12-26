@@ -63,7 +63,8 @@ pub fn halves(scripts: &[String], variants: usize, exts: &[String]) -> Option<Re
     }
     let mut stems = std::collections::HashSet::new();
     for script in scripts {
-        let stem = std::path::Path::new(script).file_stem()?.to_str()?;
+        // Cup and cup are one file on most disks of Windows and macOS.
+        let stem = std::path::Path::new(script).file_stem()?.to_str()?.to_uppercase();
         if !stems.insert(stem) {
             return None;
         }
