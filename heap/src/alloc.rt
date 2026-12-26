@@ -86,7 +86,7 @@ const MOST_UNFILLED: usize = 65536;
 
 /// Where there is no memory, a method returns null.
 impl Heaps {
-    #[inline(always)]
+    #[inline(never)]
     fn allocate(&self, size: usize, align: usize) -> *mut u8
         requires { specs.IsAlignment align }
         ensures* { specs.alloc.backed result size align }
