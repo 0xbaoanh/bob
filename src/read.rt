@@ -608,11 +608,18 @@ fn attr<'a>(t: &'a str, key: &str) -> &'a str {
     let b = t.as_bytes();
     let mut i = 0;
     while let Some(k) = find_text(t, key, i) {
-        let q = k.plus(key.len());
+        let gap = |mut q: usize| {
+            while matches!(byte(b, q), 1..=32) {
+                q = q.up();
+            }
+            q
+        };
+        let q = gap(k.plus(key.len()));
         // A prefix may stand before it.
         if k > 0 && matches!(byte(b, k.minus(1)), 0..=32 | 58) && byte(b, q) == 61 {
-            let c = if byte(b, q.up()) == 39 { "'" } else { "\"" };
-            let from = q.plus(2);
+            let q = gap(q.up());
+            let c = if byte(b, q) == 39 { "'" } else { "\"" };
+            let from = q.up();
             return t.get(from..find_text(t, c, from).unwrap_or(from)).unwrap_or("");
         }
         i = q;

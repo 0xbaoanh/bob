@@ -186,9 +186,11 @@ class Read(unittest.TestCase):
         for target, reverse in [("/3D/main.model", False), ("3D/main.model", True), ("./3D/main.model", False),
                                 ("3D/../3D/main.model", False), ("/3D/./main.model", True),
                                 ("parts/v1/../../3D/./main.model", False)]:
+            # XML may have spaces round the equals sign.
+            gap = " \n" if target == "/3D/main.model" else ""
             with self.subTest(target=target):
                 rels = ('<Relationships><Relationship Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" '
-                        f'Target="{target}" Id="m"/></Relationships>')
+                        f'Target{gap}={gap}"{target}" Id="m"/></Relationships>')
                 entries = [("3D/main.model", root), ("3D/parts.model", child), ("_rels/.rels", rels),
                            ("3D/extra.model", '<model unit="millimeter"><resources/><build/></model>')]
                 path = self.dir / "assembly.3mf"
