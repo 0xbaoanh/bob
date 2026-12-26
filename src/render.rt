@@ -1468,7 +1468,7 @@ fn wear(w: Real, q: V3, fp: Real, base: V3, rough: Real, n: V3) -> (V3, Real, V3
 }
 
 #[inline(never)]
-fn onb(n: V3) -> (V3, V3) {
+pub fn onb(n: V3) -> (V3, V3) {
     let sign = if n.z >= rl(0.0) { 1.0 } else { -1.0 };
     let a = -1.0 / (sign + n.z);
     let b = n.x * n.y * a;
@@ -2178,6 +2178,8 @@ pub struct Image {
     /// Alpha per pixel for `render(transparent=true)`, else empty.
     pub a: Vec<u8>,
     pub stats: String,
+    /// In place of the picture, the strands for a file (see `grow`).
+    pub hair: Vec<V3>,
 }
 
 #[derive(Drop)]
@@ -4092,19 +4094,44 @@ fn dark(c: V3, k: Real) -> f64x4 {
     low(y * (f64x4::splat(0.87) + f64x4::splat(0.13) * y * y) * f64x4::splat(k.get()), one)
 }
 
+/// Adds an end of a strand's piece to `out`. The colour is what `dark` had, and brighter, as
+/// less light goes on from tube to tube than from hair to hair.
+#[inline(never)]
+fn put_end(out: &mut Vec<V3>, p: V3, way: f64x4, y: f64x4, last: V3) {
+    let one = f64x4::splat(1.0);
+    let c = thin((one - y) / (one + y));
+    for p in [p, thin(way), c.mul(fmin(1.0 / fmax(c.max_comp(), rl(0.01)), rl(1.6))), last] {
+        out.put(p);
+    }
+}
+
 /// Makes the strands of all coats as `cam` needs them: those far off are fewer and wider, so that none is
 /// much thinner than a pixel. Each comes from the number of its triangle and its own, and from its
 /// place on the part at rest, so it is the same in every frame.
+/// With `most`, about as many of them go to `out`, for a file: for each end of their pieces the place, the way,
+/// the colour, and the radius, the corner of the part's triangles that is nearest to the root, and 1 at the root.
 #[inline(never)]
-fn grow(c: &mut Ctx, cam: &Cam, threads: usize) {
+fn grow(c: &mut Ctx, cam: &Cam, threads: usize, most: Real, out: &mut Vec<V3>) {
     let (mut tris, mut attrs) = (Vec::new(), Vec::new());
     let air = c.air.wind != V3::zero();
+    let mut all = rl(0.0);
     let mut i = 0;
+    while i < c.bvh.tris.len() && most > rl(0.0) {
+        let at = c.bvh.attrs.at(i);
+        let mt = c.mats.at(at.mat as usize);
+        if let Some(f) = mt.fur() {
+            let t = c.bvh.tris.at(i);
+            all += t.e1.cross_far(&t.e2).len() * 0.5 * f.num[1];
+        }
+        i = i.plus(1);
+    }
+    let part = most / fmax(all, most);
+    i = 0;
     while i < c.bvh.tris.len() {
         let at = c.bvh.attrs.at(i);
         let mt = c.mats.at(at.mat as usize);
         if let Some(f) = mt.fur() {
-            let [length, density, thick, lift, clump, curl, jitter] = f.num;
+            let [length, density, thick, lift, clump, curl, jitter, _] = f.num;
             let t = c.bvh.tris.at(i);
             let now = [t.p0, t.p0.add(t.e1), t.p0.add(t.e2)];
             let rest = if mt.rest > 0 { three(c.edges, (at.edge as usize).times(3).plus(mt.rest as usize)) } else { now };
@@ -4127,14 +4154,14 @@ fn grow(c: &mut Ctx, cam: &Cam, threads: usize) {
                 let n = on(&[at.n0, at.n1, at.n2], u, v).norm();
                 // Fewer do on the far side, which only shadows and mirrors show.
                 let pixel = c.pix * far * clamp(5.0 * n.dot(root.sub(cam.pos)) / far, rl(1.0), rl(4.0));
-                let some = fmin(thick / (0.5 * pixel), rl(1.0));
+                let (some, pixel) = if most > rl(0.0) { (part, length / (6.0 + 30.0 * curl)) } else { (fmin(thick / (0.5 * pixel), rl(1.0)), pixel) };
                 if last > some {
                     continue;
                 }
                 let skin = if f.color.x < rl(0.0) { c.material(at.mat as usize, root, n, (i, u, v), n.neg(), rl(0.0), rl(0.0)).0.base } else { f.color };
                 let tip = if f.tip.x < rl(0.0) { skin } else { f.tip };
                 // Those about to go get thinner first.
-                let r = 0.5 * thick / some * if some < rl(1.0) { fmin(5.5 * (1.0 - last / some), rl(1.1)) } else { rl(1.0) };
+                let r = 0.5 * thick / if most > rl(0.0) { some.powf(rl(0.8)) } else { some } * if some < rl(1.0) { fmin(5.5 * (1.0 - last / some), rl(1.1)) } else { rl(1.0) };
                 // From here on the part is at rest: the strand is made there, and put on the part as it is.
                 let (p, n) = (wide(on(&rest, u, v).sub(f.mid)), wide(turned(n, &to, &from)));
                 let real = |x: Real| f64x4::splat(x.get());
@@ -4174,6 +4201,7 @@ fn grow(c: &mut Ctx, cam: &Cam, threads: usize) {
                 // Enough of them to look round.
                 let segs = fmin(2.0 + length / (6.0 * pixel), 4.0 + curl * 10.0).to_usize();
                 let (mut p0, mut way, mut x) = (root, wide(turned(thin(d), &from, &to)), rl(0.0));
+                let corner = rl(at.edge.wrapping_sub(f.first).f64()) * 3.0 + if u + v < rl(0.5) { 0.0 } else if u > v { 1.0 } else { 2.0 };
                 let mut j = 0;
                 while j < segs {
                     calm();
@@ -4188,9 +4216,16 @@ fn grow(c: &mut Ctx, cam: &Cam, threads: usize) {
                     // The way at the end, about as on a curve through both ends.
                     let end = unit(mad(unit(wide(e)) * f64x4::splat(1.5), way, rl(-0.5)));
                     let at_x = |x: Real| r * (1.0 - 0.8 * x * x);
-                    tris.put(Tri { p0, e1: e, e2: v3(at_x(x), at_x(y) - at_x(x), rl(0.0)) });
-                    attrs.put(TriAttr { n0: thin(way), n1: thin(end), n2: thin(mad(base, tip, x)), mat: at.mat, edge: pack(mad(base, tip, y)) });
+                    if most > rl(0.0) {
+                        put_end(out, p0, way, mad(base, tip, x), v3(at_x(x), corner, rl(if j == 1 { 1.0 } else { 0.0 })));
+                    } else {
+                        tris.put(Tri { p0, e1: e, e2: v3(at_x(x), at_x(y) - at_x(x), rl(0.0)) });
+                        attrs.put(TriAttr { n0: thin(way), n1: thin(end), n2: thin(mad(base, tip, x)), mat: at.mat, edge: pack(mad(base, tip, y)) });
+                    }
                     (p0, way, x) = (p0.add(e), end, y);
+                }
+                if most > rl(0.0) {
+                    put_end(out, p0, way, mad(base, tip, rl(1.0)), V3::zero());
                 }
             }
         }
@@ -4360,7 +4395,11 @@ pub fn render(sc: &Scene, parts: &Vec<&Mesh>, clock: &(dyn Fn(std::time::Instant
     let bounces = if rs.deep && mats.iter().any(|m| m.transmission > rl(0.5)) { 12 } else { rs.bounces };
     let mut ctx = Ctx { bvh: &bvh, mats: &mats, lights: &rlights, world: &world, ground, bounces, clamp: rs.clamp, opaque: &opaque, tex: &tex, emit_tri: Vec::new(), emit_cdf: Vec::new(), emit_near: Vec::new(), exp: rl(1.0), emit_total: rl(0.0), pix: cam.tan_half * 2.0 / h.f64_in(), env: &env, edges: &edges, imgs: &sc.images, clear: rs.transparent, part: false, hair: Bvh::build(Vec::new(), Vec::new(), true, 1), air: Air { unit, ..sc.air }, fall: Vec::new(), spots: Vec::new(), known: 0 };
     if sc.furry() {
-        grow(&mut ctx, &cam, if rs.fast { 0 } else { threads });
+        let mut hair = Vec::new();
+        grow(&mut ctx, &cam, if rs.fast { 0 } else { threads }, held.strands, &mut hair);
+        if held.strands > rl(0.0) {
+            return Image { w, h, rgb: Vec::new(), a: Vec::new(), stats: String::new(), hair };
+        }
     }
     for k in 0..bvh.tris.len() {
         calm();
@@ -4496,7 +4535,7 @@ pub fn render(sc: &Scene, parts: &Vec<&Mesh>, clock: &(dyn Fn(std::time::Instant
     discard(rows);
     free!(color, alike);
     held.shared = (t_dn - t_bvh) * 0.001;
-    Image { w, h, rgb, a, stats }
+    Image { w, h, rgb, a, stats, hair: Vec::new() }
 }
 
 /// Puts in `edges`, for each edge of a triangle, the normal of the face across it if the two meet at more

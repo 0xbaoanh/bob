@@ -1,0 +1,102 @@
+// The strands of fur() as parts of a file.
+
+use crate::at::cold::{At, AtMut};
+use crate::conv::{Strict, ToU32, ToUsize};
+use crate::math::*;
+use crate::mesh::*;
+
+/// Strands of one colour: that of all their pieces added up, how many those are, the mesh, and for each vertex of it
+/// the corner of the part's triangles that its strand grows by.
+pub type Tone = (V3, Real, BoxMesh, Vec<u32>);
+
+/// Which of `tones` looks most like the colour `c`, and how far it is from that.
+#[inline(never)]
+fn nearest(tones: &Vec<Tone>, c: V3) -> (usize, Real) {
+    let mut best = (0, rl(1e300));
+    for (k, t) in tones.iter().enumerate() {
+        let x = t.0.mul(1.0 / t.1);
+        let d = v3(x.x.sqrt() - c.x.sqrt(), x.y.sqrt() - c.y.sqrt(), x.z.sqrt() - c.z.sqrt()).len2();
+        if d < best.1 {
+            best = (k, d);
+        }
+    }
+    best
+}
+
+/// Three points round the end of a piece at `p`: `r` off it, the first along `b`.
+#[inline(never)]
+fn ring(t: &mut Tone, p: V3, way: V3, b: V3, r: Real, corner: Real) -> u32 {
+    let n = t.2.verts.len().u32();
+    let c = way.cross(b).mul(rl(0.8660254037844386));
+    for q in [b, c.sub(b.mul(rl(0.5))), c.add(b.mul(rl(0.5))).neg()] {
+        t.2.verts.put(p.add(q.mul(r)));
+        t.3.put(corner.to_usize().u32());
+    }
+    n
+}
+
+/// The strands `hair`, as `render` gives them for a file: tubes of three sides, closed at the root and with a point at
+/// the tip, in at most eight tones.
+pub fn tubes(hair: &Vec<V3>) -> Vec<Tone> {
+    let n = hair.len() / 4;
+    let at = |i: usize, k: usize| *hair.at(i.times(4).plus(k));
+    let tone = |i: usize| at(i, 2).lerp(at(i.up(), 2), rl(0.5));
+    let mut tones: Vec<Tone> = Vec::new();
+    // As few tones as may be apart, or eight.
+    let (mut far, mut i) = (rl(0.002), 0);
+    while i < n {
+        calm();
+        if at(i, 3).x > rl(0.0) && nearest(&tones, tone(i)).1 > far {
+            tones.push((tone(i), rl(1.0), Mesh::new(), Vec::new()));
+            if tones.len() > 8 {
+                tones.clear();
+                far = far * 2.0;
+                i = 0;
+                continue;
+            }
+        }
+        i = i.up();
+    }
+    let (mut last, mut a, mut b) = (0, 0u32, V3::zero());
+    i = 0;
+    while i < n {
+        let (p, way, end) = (at(i, 0), at(i, 1), at(i, 3));
+        if end.x > rl(0.0) {
+            let root = end.z > rl(0.0);
+            if root {
+                b = crate::render::onb(way).0;
+            }
+            let k = nearest(&tones, tone(i)).0;
+            let t = tones.at_mut(k);
+            t.0 = t.0.add(tone(i));
+            t.1 += rl(1.0);
+            if root || k != last {
+                a = ring(t, p, way, b, end.x, end.y);
+                last = k;
+            }
+            if root {
+                t.2.tri(a, a.plus(2), a.plus(1));
+            }
+            let (p, way, next) = (at(i.up(), 0), at(i.up(), 1), at(i.up(), 3));
+            b = b.sub(way.mul(b.dot(way))).norm();
+            let c = t.2.verts.len().u32();
+            if next.x > rl(0.0) {
+                let _ = ring(t, p, way, b, next.x, end.y);
+            } else {
+                t.2.verts.put(p);
+                t.3.put(end.y.to_usize().u32());
+            }
+            for (j, k) in [(0u32, 1u32), (1, 2), (2, 0)] {
+                if next.x > rl(0.0) {
+                    t.2.tri(a.plus(j), a.plus(k), c.plus(k));
+                    t.2.tri(a.plus(j), c.plus(k), c.plus(j));
+                } else {
+                    t.2.tri(a.plus(j), a.plus(k), c);
+                }
+            }
+            a = c;
+        }
+        i = i.up();
+    }
+    tones
+}
