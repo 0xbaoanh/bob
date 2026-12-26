@@ -3849,27 +3849,27 @@ const SOME: usize = 4;
 #[inline(never)]
 fn lack(t: &Rows, w: usize, some: usize, spp: usize, exp: Real, y: usize) -> Vec<f32> {
     let (mut out, spp, mut sums) = (filled(w.plus(4), 0.0f32), rl(spp.f64()), V3::zero());
+    let clear = t.at(y).len() >= w.times(13).plus(8);
     for x in 0..w {
-        let mut sum = V3::zero();
+        let (mut sum, mut seen) = (V3::zero(), rl(0.0));
         for k in 0..9 {
             // The picture's edge counts twice.
             let (i, j) = (x.plus(k % 3).max(1).min(w), y.plus(k / 3).max(1).min(t.len()));
+            if clear {
+                seen = seen + f64::from(*t.at(j.minus(1)).at(i.minus(1).plus(w.times(12))));
+            }
             if k != 4 {
                 liken(t.at(j.minus(1)), i.minus(1), t.at(y), x, w, &mut sum);
             }
         }
         // The variance of one sample.
         let v = sum.y * exp * exp * some.f64() / (sum.x * exp + sum.z * 0.05);
-        // At the edge of what a transparent picture shows, how much is covered, which nothing smooths.
-        let edge = if t.at(y).len() >= w.times(13).plus(8) {
-            let c = rl(f64::from(*t.at(y).at(x.plus(w.times(12)))));
-            c * (1.0 - c)
-        } else {
-            rl(0.0)
-        };
+        // At the edge of what a transparent picture shows, how much is covered there and around it, which nothing smooths.
+        let c = seen / 9.0;
+        let edge = c * (1.0 - c);
         let v = v + edge;
         // Where all is noise, what differs from place to place is chance.
-        let k = fmin(v, rl(0.4)).sqrt() / (sum.z + 1.0) + edge * 2.0;
+        let k = fmin(v, rl(0.4)).sqrt() / (sum.z + 1.0) + edge;
         // A sample of fur (see `denoise`) takes longer than others.
         let k = if *t.at(y).at(x.plus(w.times(8))) > 9.0 { k * 0.6 } else { k };
         *out.at_mut(x) = k.to_f32();
