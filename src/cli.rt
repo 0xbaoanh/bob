@@ -1122,7 +1122,7 @@ fn path_key(path: &str) -> u64 {
     let mut stat = [0u8; 144];
     // Opened only for its place (O_PATH), which needs no right to read it and does not wait at a pipe.
     let there = match opened(std::fs::OpenOptions::new().read(true).custom_flags(1 << 21), path) {
-        Ok(f) => fstat(f.as_raw_fd() as u32, &mut stat) == 0,
+        Ok(f) => fstat(f.as_raw_fd().cast_unsigned(), &mut stat) == 0,
         Err(_) => false,
     };
     // The disk and the number of the file on it come first.
