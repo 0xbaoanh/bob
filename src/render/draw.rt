@@ -4,7 +4,7 @@
 // Places in lists are reckoned without checks of the sums, as each list checks the place itself.
 
 use super::*;
-use std::simd::f32x4;
+use std::simd::{f32x4, f64x4};
 
 /// Where things are seen from: `f` is ahead, `r` and `u` are right and up, as many pixels to a metre (1 m ahead
 /// if in perspective) long. The depth of a point is 1 / its way ahead; with `far` above 0, where nothing gets
@@ -97,24 +97,18 @@ impl View {
         v3(cx + q.x * k, cy - q.y * k, (1.0 - q.z * self.far) * k)
     }
 
-    /// Puts the corners c into q as x, y and 1 times how far off each is, 1 if nothing gets smaller, and then their
-    /// depths times that. The least and the most of x, y and how far off: of a triangle that is partly behind, all.
+    /// Where it is, and then what a metre along each axis adds to x, y, how far off and depth, the first two and the
+    /// last times how far off, or that is 1 if nothing gets smaller; and what they are at the place it is.
     #[inline(never)]
-    fn shape(&self, c: &[V3; 3], q: &mut [V3; 4]) -> (V3, V3) {
-        let (mut lo, mut hi) = (V3::splat(rl(1e9)), V3::splat(rl(-1e9)));
-        let mut deep = [rl(0.0); 3];
+    fn flat(&self) -> [f64x4; 5] {
         let (cx, cy) = self.mid();
-        for (i, p) in c.iter().enumerate() {
-            let p = self.see(*p);
-            deep[i % 3] = 1.0 - p.z * self.far;
-            let w = if self.far > rl(0.0) { rl(1.0) } else { p.z };
-            q[i % 4] = v3(cx * w + p.x, cy * w - p.y, w);
-            let k = 1.0 / w;
-            let p = q[i % 4].mul(k);
-            (lo, hi) = if w > rl(1e-3) { (lo.min(v3(p.x, p.y, w)), hi.max(v3(p.x, p.y, w))) } else { (V3::splat(rl(-1e9)), v3(rl(1e9), rl(1e9), hi.z)) };
-        }
-        q[3] = v3(deep[0], deep[1], deep[2]);
-        (lo, hi)
+        let at = |q: V3| {
+            let w = if self.far > rl(0.0) { rl(1.0) } else { q.z };
+            f64x4::from_array([(cx * w + q.x).get(), (cy * w - q.y).get(), w.get(), (1.0 - q.z * self.far).get()])
+        };
+        let o = at(V3::zero());
+        let along = |a: V3| at(v3(a.dot(self.r), a.dot(self.u), a.dot(self.f))) - o;
+        [wide(self.o), along(AXES[0]), along(AXES[1]), along(AXES[2]), o]
     }
 
     /// The ray through a point of the picture, 1 m ahead long.
@@ -143,6 +137,40 @@ impl View {
         let k = n.f() * rl(0.5) / size;
         View { o: *o, f: *f, r: r.mul(k), u: u.mul(k), far: if deep > rl(0.0) { 1.0 / deep } else { deep }, w: n, h: n, reach: rl(1e300) }
     }
+}
+
+/// Where p is by `flat`.
+#[inline(always)]
+fn seen(m: &[f64x4; 5], p: V3) -> f64x4 {
+    let [x, y, z, _] = (wide(p) - m[0]).to_array();
+    m[1] * f64x4::splat(x) + m[2] * f64x4::splat(y) + m[3] * f64x4::splat(z) + m[4]
+}
+
+/// Puts where the corners c are by `flat` into q, and then their depths. The least and the most of x, y and how far
+/// off: of a triangle that is partly behind, all.
+#[inline(never)]
+fn shape(m: &[f64x4; 5], c: &[V3; 3], q: &mut [V3; 4]) -> (V3, V3) {
+    let (mut lo, mut hi) = (f64x4::splat(1e9), f64x4::splat(-1e9));
+    let mut deep = [rl(0.0); 3];
+    for (i, p) in c.iter().enumerate() {
+        let p = seen(m, *p);
+        let [x, y, w, d] = p.to_array();
+        q[i % 4] = v3(rl(x), rl(y), rl(w));
+        deep[i % 3] = rl(d);
+        let p = p / f64x4::from_array([w, w, 1.0, 1.0]);
+        (lo, hi) = if w > 1e-3 {
+            (low(lo, p), hi.simd_gt(p).select(hi, p))
+        } else {
+            let [_, _, z, _] = hi.to_array();
+            (f64x4::splat(-1e9), f64x4::from_array([1e9, 1e9, z, 0.0]))
+        };
+    }
+    q[3] = v3(deep[0], deep[1], deep[2]);
+    let to = |a: f64x4| {
+        let [x, y, z, _] = a.to_array();
+        v3(rl(x), rl(y), rl(z))
+    };
+    (to(lo), to(hi))
 }
 
 /// What has been drawn: rows of `per` points a pixel, from row `y0` on. The depth, 0 where there is nothing, and
@@ -187,29 +215,35 @@ impl Sheet<'_> {
         let add = l.map(|l| all(l.x) * ox + all(l.y) * oy);
         let zero = f32x8::splat(0.0);
         let what = f32x8::splat(f32::from_bits(id));
+        // Where a side is on row 0, the first and the last point of a pixel that may be inside, and how far on it is
+        // a row on.
+        let (u, w) = if step == 1 { (rl(0.0), rl(1.0)) } else { (rl(0.5), rl(0.5)) };
+        let mut ends = [(rl(0.0), rl(0.0), true); 3];
+        for (k, e) in ends.iter_mut().enumerate() {
+            let l = l[k % 4];
+            let (s, left) = (-1.0 / l.x, l.x >= rl(0.0));
+            *e = ((l.z + fmax(l.y * u, l.y * w)) * s + if left { 0.999 - w } else { 1.001 - u }, l.y * s, left);
+        }
         while y < y1 {
             let v = rl(y.f());
             let row = y.wrapping_sub(self.y0).wrapping_mul(self.w);
             // Where the row starts and ends.
             let (mut a, mut b) = (rl(x0.f()), rl(x1.f()));
-            let at = l.map(|l| l.y * v + l.z);
-            // Of a narrow one it does not matter.
-            for k in 0..if x1.wrapping_sub(x0) > step.wrapping_mul(2) { 3 } else { 0 } {
-                let s = l[k].x;
-                let e = -(at[k] + fmax(l[k].y, rl(0.0))) / s;
-                if s > rl(0.0) {
+            for (e, by, left) in ends {
+                let e = e + by * v;
+                if left {
                     a = fmax(a, e);
-                } else if s < rl(0.0) {
-                    b = fmin(b, e + 1.0);
+                } else {
+                    b = fmin(b, e);
                 }
             }
             y = y.wrapping_add(1);
             if a >= b {
                 continue;
             }
-            let mut x = int(a, x1);
+            let (mut x, end) = (int(a, x1), int(b, x1));
             x = x.wrapping_sub(x % step.max(1));
-            let end = int(b, x1);
+            let at = l.map(|l| l.y * v + l.z);
             while x < end {
                 let i = row.wrapping_add(x).wrapping_mul(self.per);
                 let xx = rl(x.f());
@@ -217,7 +251,8 @@ impl Sheet<'_> {
                 let d = e(3);
                 let old = load(&self.d, i);
                 let d = if self.limit.is_empty() { d } else { d.simd_lt(load(self.limit, i) * f32x8::splat(0.99999)).select(d, zero) };
-                let m = e(0).simd_ge(zero) & e(1).simd_ge(zero) & e(2).simd_ge(zero) & d.simd_gt(old);
+                let m = d.simd_gt(old);
+                let m = if m.any() { m & e(0).simd_ge(zero) & e(1).simd_ge(zero) & e(2).simd_ge(zero) } else { m };
                 if m.any() {
                     store(&mut self.d, i, m.select(d, old));
                     let was = load(&self.id, i);
@@ -230,12 +265,12 @@ impl Sheet<'_> {
 
     /// Draws a triangle.
     #[inline(never)]
-    fn tri(&mut self, v: &View, c: &[V3; 3], id: u32) {
+    fn tri(&mut self, m: &[f64x4; 5], reach: Real, c: &[V3; 3], id: u32) {
         let mut q = [V3::zero(); 4];
-        let (lo, hi) = v.shape(c, &mut q);
+        let (lo, hi) = shape(m, c, &mut q);
         // Many of a map are too small to be seen.
         let none = |a: Real, b: Real| self.per == 1 && (b + 0.5).floor() == (a + 0.5).floor();
-        if hi.z <= rl(0.0) || lo.z > v.reach || hi.x <= rl(0.0) || hi.y <= self.a.x || lo.y >= self.a.y || lo.x >= self.a.z || none(lo.x, hi.x) || none(lo.y, hi.y) {
+        if hi.z <= rl(0.0) || lo.z > reach || hi.x <= rl(0.0) || hi.y <= self.a.x || lo.y >= self.a.y || lo.x >= self.a.z || none(lo.x, hi.x) || none(lo.y, hi.y) {
             return;
         }
         // How far inside of each side a point is, over how far off: 1 there at the other corner. That holds for
@@ -301,6 +336,8 @@ pub struct Stage<'a> {
     bulk: Vec<V3>,
     /// All that is solid.
     solid: Vec<u32>,
+    /// Balls around each 32 of those: the middle and how large.
+    balls: Vec<(V3, Real)>,
     /// Where all is.
     mid: V3,
     ball: Real,
@@ -483,21 +520,33 @@ impl<'a> Stage<'a> {
         if let (Some(g), true) = (self.c.ground, kinds >= 8) {
             s.fill(&[z, z, z, v.plane(&z.mul(g.0), &z)], V3::zero(), V3::splat(rl(1e6)), GROUND);
         }
-        for i in list {
-            let (t, m, id) = self.part(*i);
-            if *self.kind.at(m) & kinds == 0 {
-                continue;
+        let to = v.flat();
+        let (cx, side) = (if v.far > rl(0.0) { rl(0.0) } else { v.mid().0 }, rl(v.w.f()));
+        let much = (cx * cx + v.r.len2()).sqrt();
+        for (k, list) in list.chunks(32).enumerate() {
+            if let (Some((mid, r)), 1) = (self.balls.get(k), per) {
+                let [x, y, off, _] = seen(&to, *mid).to_array();
+                let (x, y, off) = (rl(x), rl(y), rl(off));
+                if fmin(fmin(x, y), off * side - fmax(x, y)) + much * *r <= rl(0.0) || off + *r <= rl(0.0) || off - *r > v.reach {
+                    continue;
+                }
             }
-            let q = t.p0.add(t.e1);
-            let mut c = [t.p0, q, t.p0.add(t.e2)];
-            if id >= HAIR {
-                // It turns its flat side here.
-                let side = t.e1.cross(if v.far > rl(0.0) { v.f } else { t.p0.sub(v.o) }).norm_in();
-                let (a, b) = (side.mul(t.e2.x), side.mul(t.e2.x + t.e2.y));
-                c = [t.p0.sub(a), t.p0.add(a), q.sub(b)];
-                s.tri(v, &[c[1], q.add(b), c[2]], id);
+            for i in list {
+                let (t, m, id) = self.part(*i);
+                if *self.kind.at(m) & kinds == 0 {
+                    continue;
+                }
+                let q = t.p0.add(t.e1);
+                let mut c = [t.p0, q, t.p0.add(t.e2)];
+                if id >= HAIR {
+                    // It turns its flat side here.
+                    let side = t.e1.cross(if v.far > rl(0.0) { v.f } else { t.p0.sub(v.o) }).norm_in();
+                    let (a, b) = (side.mul(t.e2.x), side.mul(t.e2.x + t.e2.y));
+                    c = [t.p0.sub(a), t.p0.add(a), q.sub(b)];
+                    s.tri(&to, v.reach, &[c[1], q.add(b), c[2]], id);
+                }
+                s.tri(&to, v.reach, &c, id);
             }
-            s.tri(v, &c, id);
         }
         let mut out = one(s.d);
         out.put(s.id);
@@ -509,14 +558,16 @@ impl<'a> Stage<'a> {
     fn sort(&mut self) -> Vec<Vec<u32>> {
         let v = self.v;
         let mut out = lists(v.h.wrapping_add(BAND - 1) / BAND);
-        let mut q = [V3::zero(); 4];
+        let (mut a4, mut b4) = (V3::splat(rl(1e300)), V3::splat(rl(-1e300)));
+        let (to, mut q) = (v.flat(), [V3::zero(); 4]);
         for i in 0..self.c.bvh.tris.len().wrapping_add(self.c.hair.tris.len()).u32_in() {
             let (t, m, id) = self.part(i);
             let x = if id < HAIR { t.e1.cross(t.e2) } else { V3::zero() };
             let (r, last) = if id < HAIR { (rl(0.0), t.p0.add(t.e2)) } else { (fmax(t.e2.x, t.e2.x + t.e2.y), t.p0) };
             let (by, much) = (t.p0.sub(v.o).dot(x), x.len());
             let mid = t.p0.mul(rl(3.0)).add(t.e1).add(t.e2).mul(much);
-            let (lo, hi) = v.shape(&[t.p0, t.p0.add(t.e1), last], &mut q);
+            let at = [t.p0, t.p0.add(t.e1), last];
+            let (lo, hi) = shape(&to, &at, &mut q);
             let r = r * v.u.len() / fmax(lo.z, rl(1e-3));
             let (a, end) = (lo.y - r, if hi.z > rl(0.0) { hi.y + r } else { rl(0.0) });
             for (k, x) in [v3(by, much, rl(0.0)), mid].iter().enumerate() {
@@ -526,6 +577,13 @@ impl<'a> Stage<'a> {
             }
             if *self.kind.at(m) == SOLID {
                 self.solid.put(i);
+                for p in at {
+                    (a4, b4) = (a4.min(p.sub(V3::splat(r))), b4.max(p.add(V3::splat(r))));
+                }
+                if self.solid.len() % 32 == 0 {
+                    self.balls.put((a4.add(b4).mul(rl(0.5)), a4.to(b4) * 0.5));
+                    (a4, b4) = (V3::splat(rl(1e300)), V3::splat(rl(-1e300)));
+                }
             }
             if end > rl(0.0) {
                 let mut j = fmax(a, rl(0.0)).to_usize() / BAND;
@@ -1418,7 +1476,7 @@ pub fn draw(c: &Ctx, cam: &Cam, w: usize, h: usize, lo: V3, hi: V3, threads: usi
         kind.put(if thin { CLEAR } else if m.emissive.max_comp() * m.emission_strength > rl(0.0) { GLOWS } else { SOLID });
     }
     let bulk = filled(kind.len().wrapping_mul(2), V3::zero());
-    let mut st = Stage { c, v, kind, bulk, solid: Vec::new(), mid, ball, views: Vec::new(), maps: Vec::new(), of: Vec::new(), lamps: Vec::new(), dirs: Vec::new(), table: Vec::new(), net: Vec::new(), dim: rl(0.0) };
+    let mut st = Stage { c, v, kind, bulk, solid: Vec::new(), balls: Vec::new(), mid, ball, views: Vec::new(), maps: Vec::new(), of: Vec::new(), lamps: Vec::new(), dirs: Vec::new(), table: Vec::new(), net: Vec::new(), dim: rl(0.0) };
     let mut lists = st.sort();
     let (mut front, mut pic): (Rows, Rows) = (Vec::new(), Vec::new());
     // What is solid, and then of glass, water and what is thin the two nearest layers, the farther first.
