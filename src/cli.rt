@@ -2,7 +2,7 @@
 
 use std::io::Read;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use crate::lang::*;
 use crate::math::*;
@@ -10,8 +10,7 @@ use crate::mesh::*;
 use crate::num::parse_f64;
 use crate::uv::{self, byte, decode_png, shrink};
 use crate::text::{fail, Fail, Words, find, has, is, parse_i64, parse_usize, st, after, ends, nth, starts, word, Fixed, Piece, Quoted, Sep, lower, which};
-use crate::rig::{self, Bind};
-use crate::{export, files, read, render};
+use crate::{coat, export, files, read, render};
 use crate::conv::{Strict, ToF64, ToUsize};
 use crate::at::cold::{At, AtMut, StrSpan};
 
@@ -705,7 +704,7 @@ fn render_image(sc: &Scene, o: &Opts, sum: &mut render::Rows, moment: usize, las
         return Err(m!("nothing to render: the script makes no part, or only empty ones (names that start with _ are not parts)").fail());
     }
     let start = std::time::Instant::now();
-    let img = render::render(sc, &all, clock(), start, sum, moment, last, held);
+    let img = render::render(sc, &all, clock(), start, sum, moment, last, held, &mut (Vec::new(), Vec::new()));
     if empty {
         // An empty first moment does not set the camera or the exposure for a part that enters later.
         (held.hi, held.view, held.gain) = (V3::splat(rl(-1e300)), V3::zero(), rl(0.0));
@@ -881,19 +880,17 @@ fn write_frame(img: render::Image, o: &Opts, k: usize, n: usize, fps: usize, wri
 fn film(it: &mut Interp, chosen: &Vec<usize>, src: &str, o: &Opts, n: usize, fps: usize) -> Result<(Vec<export::Take>, Vec<Clip>), Fail> {
     let mut takes: Vec<export::Take> = Vec::new();
     for i in 0..chosen.len().up() {
-        takes.push(export::Take { name: chosen.get(i).map_or(String::new(), |j| st(&it.scene.parts.at(*j).0)), rest: Mesh::new(), poses: Vec::new(), key: 0, path: Vec::new() });
+        takes.push(export::Take { name: chosen.get(i).map_or(String::new(), |j| {
+            let (n, m) = it.scene.parts.at(*j);
+            st(coat::stem(&(n.as_str(), &**m)))
+        }), rest: Mesh::new(), poses: Vec::new(), key: 0, path: Vec::new() });
     }
     for (j, t) in chosen.iter().zip(takes.iter_mut()) {
         let (name, m) = it.scene.parts.at(*j);
         if let Some(b) = m.mat.bind() {
             if b.mark == crate::rig::mark(&m.verts, 0) {
                 replace_by(&mut t.rest, m.dup());
-                t.rest.hold();
-                for (p, r) in t.rest.verts.iter_mut().zip(b.rest.iter()) {
-                    calm();
-                    *p = r.p;
-                }
-                t.rest.drape(None);
+                coat::unbend(&mut t.rest, b);
             } else {
                 once(&mut it.scene.warn, cat!(name, t!(": changed after bind(), so the GLB has it as a still; bind last")));
             }
@@ -936,7 +933,7 @@ fn film(it: &mut Interp, chosen: &Vec<usize>, src: &str, o: &Opts, n: usize, fps
                     }.clone();
                     t.poses.put(p);
                     t.key = crate::rig::key(t.poses.at(k), t.key, true);
-                } else if t.path.len() == k && (named || last > 0) {
+                } else if t.path.len() == k && (named || last > 0) && chosen.get(i).map_or(true, |j| is(&scene.parts.at(*j).0, &t.name)) {
                     let m = match chosen.get(i) {
                         Some(j) => now.part(&t.name).and_then(|now| crate::anim::motion(&scene.parts.at(*j).1.verts, &now.verts)),
                         None => Some(export::seen(&now.camera)),
@@ -976,9 +973,8 @@ fn film(it: &mut Interp, chosen: &Vec<usize>, src: &str, o: &Opts, n: usize, fps
 /// The GLB of `parts` with the clip of the `n` frames, or with those that the script names.
 #[unconfined]
 fn animated(it: &mut Interp, chosen: &Vec<usize>, src: &str, o: &Opts, n: usize, fps: usize) -> Result<Vec<u8>, Fail> {
-    let (mut takes, mut spans) = film(it, chosen, src, o, n, fps)?;
-    let all = coated(it, chosen, &mut takes)?;
-    let data = export::glb(&picked(&it.scene, &all), Some(&it.scene), &takes, &mut spans, fps);
+    let (takes, mut spans) = film(it, chosen, src, o, n, fps)?;
+    let data = export::glb(&picked(&it.scene, chosen), Some(&it.scene), &takes, &mut spans, fps);
     for c in &spans {
         calm();
         if !c.name.is_empty() {
@@ -996,96 +992,56 @@ fn animated(it: &mut Interp, chosen: &Vec<usize>, src: &str, o: &Opts, n: usize,
     Ok(data)
 }
 
-/// The parts of a file: the `chosen` ones and then the strands of those whose fur() has export=, as parts of their own.
-/// These are made for the first file and stay the last ones of the scene until all are written. In `takes` they move as
-/// what they grow on.
+/// Adds the strands of the `chosen` parts whose fur() has export= to the scene and to `chosen`, as parts by the names
+/// that `coat::stem` knows.
 #[unconfined]
 #[inline(never)]
-fn coated(it: &mut Interp, chosen: &Vec<usize>, takes: &mut Vec<export::Take>) -> Result<Vec<usize>, Fail> {
-    let sc = &mut it.scene;
-    let mut all = rl(0.0);
-    if sc.coats.is_empty() {
-        for i in chosen {
-            all += sc.parts.at(*i).1.mat.fur().map_or(rl(0.0), |f| f.num[7]);
-        }
+fn coats(sc: &mut Scene, chosen: &mut Vec<usize>) -> Result<(), Fail> {
+    let much = |sc: &Scene, i: usize| sc.parts.at(i).1.mat.fur().map_or(rl(0.0), |f| f.num[7]);
+    let all = chosen.iter().fold(rl(0.0), |n, i| n + much(sc, *i));
+    if all <= rl(0.0) {
+        return Ok(());
     }
-    if all > rl(0.0) {
-        load_images(sc, &mut Vec::new())?;
-        for i in chosen {
-            let (name, m) = (st(&sc.parts.at(*i).0), sc.parts.at(*i).1.clone());
-            let mut held = Held::new();
-            // At most 100,000 strands in all.
-            held.strands = m.mat.fur().map_or(rl(0.0), |f| f.num[7]) * fmin(1e5 / all, rl(1.0));
-            if held.strands <= rl(0.0) {
-                continue;
-            }
-            // They grow on the part at rest, and bend with it.
-            let mut rest = m.dup();
-            let bind = m.mat.bind().filter(|b| b.mark == rig::mark(&m.verts, 0));
-            if let Some(b) = bind {
-                rest.hold();
-                for (p, r) in rest.verts.iter_mut().zip(b.rest.iter()) {
-                    *p = r.p;
-                }
-                let b = Bind { key: b.key, rest: b.rest.clone(), rig: b.rig.clone(), mark: rig::mark(&rest.verts, 0) };
-                rest.drape(Some(Arc::new(b)));
-            }
-            let mut one: Vec<&Mesh> = Vec::new();
-            one.put(&rest);
-            let hair = render::render(sc, &one, clock(), std::time::Instant::now(), &mut Vec::new(), 0, true, &mut held).hair;
-            let group = sc.tags.iter().find(|t| is(&t.0, &name)).map_or(String::new(), |t| st(&t.1));
-            let ts = if bind.is_some() { m.tri_mesh().1 } else { Vec::new() };
-            let (mut n, mut k) = (0usize, 0usize);
-            for (color, much, mut t, mut from) in crate::coat::tubes(&hair) {
-                k = k.up();
-                n = n.plus(t.faces.len());
-                t.smooth = rl(180.0);
-                t.mat.color = color.mul(1.0 / much);
-                t.mat.roughness = m.mat.roughness;
-                t.mat.name = cat!(&m.mat.name, w!("_fur"), k);
-                t.pivot = m.pivot.as_ref().map(|_| Box::new(Pivot { mode: 1, at: export::part_pivot(&m, 0) }));
-                if let Some(b) = bind {
-                    for c in from.iter_mut() {
-                        *c = ts.at(*c as usize / 3)[*c as usize % 3];
-                    }
-                    rig::rebind(&mut t, b, &from);
-                }
-                let part = cat!(&name, w!("_fur"), k);
-                if !group.is_empty() {
-                    sc.tags.push((st(&part), st(&group), V3::zero()));
-                }
-                if let Some(g) = &mut sc.glb_instances {
-                    g.placements.push(None);
-                }
-                sc.parts.push((part, shared(t)));
-                sc.coats.put(*i);
-            }
-            let roots = hair.iter().skip(3).step_by(4).filter(|x| x.z > rl(0.0)).count();
-            sc.log.put(cat!(&name, w!(": "), roots, t!(" strands of its fur go into the file, "), n, t!(" triangles, as "), &name, w!("_fur1 to "), k));
-        }
+    load_images(sc, &mut Vec::new())?;
+    if sc.images.is_empty() {
+        // As before, so that it can be asked again.
+        let _ = sc.tex.pop();
     }
-    let mut all = chosen.clone();
-    let from = sc.parts.len().minus(sc.coats.len());
-    for (k, i) in sc.coats.iter().enumerate() {
-        let (name, m) = sc.parts.at(from.plus(k));
-        let j = chosen.iter().position(|j| *j == *i).unwrap_or(0);
-        let mut new = None;
-        if let Some(t) = takes.get(j) {
-            let mut rest = Mesh::new();
-            if let (Some(b), false) = (m.mat.bind(), t.rest.verts.is_empty()) {
-                rest = m.dup();
-                for (p, r) in rest.verts.iter_mut().zip(b.rest.iter()) {
-                    *p = r.p;
-                }
-            }
-            new = Some(export::Take { name: st(name), rest, poses: t.poses.clone(), key: t.key, path: t.path.clone() });
+    let (mut out, mut held) = (Vec::new(), Held::new());
+    for i in chosen.iter() {
+        out.put(*i);
+        // At most 100,000 strands in all.
+        held.strands = much(sc, *i) * fmin(1e5 / all, rl(1.0));
+        if held.strands <= rl(0.0) {
+            continue;
         }
-        if let Some(t) = new {
-            takes.insert(all.len(), t);
+        let m = sc.parts.at(*i).1.clone();
+        // They grow on the part at rest, and bend with it.
+        let mut rest = m.dup();
+        let bind = m.mat.bind().filter(|b| b.mark == crate::rig::mark(&m.verts, 0));
+        if let Some(b) = bind {
+            coat::unbend(&mut rest, b);
         }
-        all.put(from.plus(k));
+        let mut one: Vec<&Mesh> = Vec::new();
+        one.put(&rest);
+        let mut hair = (Vec::new(), Vec::new());
+        let _ = render::render(sc, &one, clock(), std::time::Instant::now(), &mut Vec::new(), 0, true, &mut held, &mut hair);
+        let (looks, roots) = coat::looks(&hair);
+        let (mut n, mut k) = (0usize, 0);
+        while k < looks.len() {
+            let mut t = coat::tubes(&hair, &looks, k, &rest, bind);
+            k = k.up();
+            n = n.plus(t.faces.len());
+            t.mat.name = cat!(&m.mat.name, coat::MARK, k);
+            out.put(sc.parts.len());
+            let name = cat!(&sc.parts.at(*i).0, coat::MARK, k);
+            sc.parts.push((name, shared(t)));
+        }
+        let told = cat!(&sc.parts.at(*i).0, w!(": "), roots, m!(" strands of its fur go into the file, "), n, m!(" triangles"));
+        sc.log.put(told);
     }
-    Ok(all)
+    *chosen = out;
+    Ok(())
 }
 
 /// The parts that are written, by their numbers.
@@ -1208,35 +1164,31 @@ fn eval_with(mut it: &mut Interp, chosen: &mut Vec<usize>, mut written: &mut Vec
     } else if let Some(i) = sc.parts.iter().position(|p| is(&p.0, &sc.last)) {
         chosen.put(i);
     }
-    let (n_parts, n_tags) = (it.scene.parts.len(), it.scene.tags.len());
+    let many = it.scene.parts.len();
+    coats(&mut it.scene, chosen)?;
     for path in &o.outs {
         calm();
         let name = if o.format.is_empty() { st(path) } else { cat!('.', o.format) };
         let to = kind(&name, WRITES);
-        let all = if to == 2 || to > 98 { Vec::new() } else { coated(&mut it, &chosen, &mut Vec::new())? };
         let data = if to == 0 {
-            export::stl(&picked(&it.scene, &all).iter().map(|p| p.1).collect())
+            export::stl(&picked(&it.scene, &chosen).iter().map(|p| p.1).collect())
         } else if to == 1 {
-            export::obj(&picked(&it.scene, &all))
+            export::obj(&picked(&it.scene, &chosen))
         } else if to == 2 {
             if it.scene.uv_maps() {
                 load_images(&mut it.scene, &mut Vec::new())?;
             }
             animated(&mut it, &chosen, src, o, n, fps)?
         } else if to < 99 {
-            files::write(to, &picked(&it.scene, &all), &it.scene.units)?
+            files::write(to, &picked(&it.scene, &chosen), &it.scene.units)?
         } else {
             return Err(words!(m!("unsupported output format: "), path));
         };
         write_file(path, &data)?;
         written.put(st(path));
     }
-    it.scene.parts.truncate(n_parts);
-    it.scene.tags.truncate(n_tags);
-    it.scene.coats.clear();
-    if let Some(g) = &mut it.scene.glb_instances {
-        g.placements.truncate(n_parts);
-    }
+    it.scene.parts.truncate(many);
+    chosen.retain(|i| *i < many);
     if !o.scene && !o.outs.is_empty() {
         left_out(&mut it.scene, &chosen);
     }
@@ -1250,7 +1202,7 @@ fn eval_with(mut it: &mut Interp, chosen: &mut Vec<usize>, mut written: &mut Vec
         warns.put(t!("GLB export omits clearcoat_tex").text());
     }
     if !o.outs.is_empty() && picked(sc, &chosen).iter().any(|p| p.1.mat.fur().map_or(false, |f| f.num[7] <= rl(0.0))) {
-        warns.put(t!("fur() shows in renders only: the file has the part without its strands. fur(export=true) puts them in").text());
+        warns.put(cat!(m!("fur() shows in renders only: the file has the part without its strands. fur(export=true) puts them in")));
     }
     let r = &sc.render;
     if r.fast && !o.renders.is_empty() && (r.shutter > rl(0.0) || sc.air.much > rl(0.0) || sc.camera.aperture > rl(0.0)) {

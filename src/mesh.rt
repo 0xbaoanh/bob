@@ -113,7 +113,7 @@ pub struct Material {
     pub fin: u8,
     pub fin_k: Real,
     /// In a render of a part that bind() bent: how far past its first record of a triangle in
-    /// `Ctx::edges` its corners before the bend are. 0: none.
+    /// `Ctx::edges` its corners before the bend are. 0: none. In a file, not 0: strands of the part before (see coat.rt).
     pub rest: u32,
     /// How much pieces that are alike differ in colour and gloss, 0..1; below 0: as the kind does.
     pub vary: Real,

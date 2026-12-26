@@ -1038,8 +1038,6 @@ pub struct Scene {
     pub clips: Vec<Clip>,
     /// Metres a second that a ready-made motion of this clip covers.
     pub speed: Real,
-    /// While files are written, the parts whose fur the last ones are (see `coated`).
-    pub coats: Vec<usize>,
 }
 
 /// A motion with a name, from clips(): how long it is, and whether it repeats. Among the frames of all
@@ -1081,7 +1079,6 @@ impl Scene {
             images: Vec::new(),
             tex: Vec::new(),
             clips: Vec::new(),
-            coats: Vec::new(),
             speed: rl(0.0),
             last: String::new(),
             lights: Vec::new(),
@@ -3353,11 +3350,7 @@ impl Interp {
         let (ratio, n) = (a.num(1, w!("ratio"), rl(f64::NAN)), a.num(99, w!("faces"), n));
         let b = m.mat.bind().cloned().filter(|b| b.mark == rig::mark(&m.verts, 0));
         if let Some(b) = &b {
-            m.hold();
-            for (p, r) in m.verts.iter_mut().zip(b.rest.iter()) {
-                *p = r.p;
-            }
-            m.drape(None);
+            crate::coat::unbend(m, b);
         }
         let mut from = Vec::new();
         let (stuck, lost) = crate::decimate::decimate(m, ratio, n, &mut from)?;
