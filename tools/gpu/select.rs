@@ -63,9 +63,10 @@ pub fn halves(scripts: &[String], variants: usize, exts: &[String]) -> Option<Re
     }
     let mut stems = std::collections::HashSet::new();
     for script in scripts {
-        // Cup and cup are one file on most disks of Windows and macOS.
-        let stem = std::path::Path::new(script).file_stem()?.to_str()?.to_uppercase();
-        if !stems.insert(stem) {
+        let stem = std::path::Path::new(script).file_stem()?.to_str()?;
+        // Different workers could write Gear.png and gear.png, or chair_0000.png
+        // and Chair_0000.png. Only the single-process check knows the volume.
+        if !stems.insert(stem.to_uppercase()) {
             return None;
         }
     }
