@@ -31,7 +31,8 @@ import sys
 import threading
 import time
 import zlib
-from operator import add, mul
+from functools import reduce
+from operator import add, floordiv, mul
 from urllib.parse import urlsplit
 
 SERVER_VERSION = "0.1.0"
@@ -364,13 +365,6 @@ def timeout_for(default):
 # RGBA, Sub-filtered, which this decodes fast; the other filters are handled, only slower).
 
 
-def _swar_masks(stride):
-    """Per-byte masks for exact byte-wise add/sub packed into a Python integer."""
-    ml = int.from_bytes(b"\x7f" * stride, "little")
-    mh = int.from_bytes(b"\x80" * stride, "little")
-    return ml, mh, (1 << (stride * 8)) - 1
-
-
 def png_read(data):
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError("not a PNG")
@@ -391,76 +385,45 @@ def png_read(data):
         raise ValueError("unsupported PNG format")
     raw = zlib.decompress(b"".join(idat))
     stride = w * ch
-    step = stride + 1
-    shift = ch * 8
-    ml, mh, mask = _swar_masks(stride)
+    low, high = (int.from_bytes(b * stride, "little") for b in (b"\x7f", b"\x80"))
     rows, prev = [], bytes(stride)
-    prev_int = 0
-    rows_append = rows.append
     for y in range(h):
-        base = y * step
-        f = raw[base]
-        line = raw[base + 1 : base + step]
+        f = raw[y * (stride + 1)]
+        line = raw[y * (stride + 1) + 1 : (y + 1) * (stride + 1)]
         if f == 0:
             cur = bytes(line)
-            prev_int = None
         elif f == 1:
-            # Byte-wise prefix sum per channel by doubling shifts (no carry crosses a byte).
-            x = int.from_bytes(line, "little")
-            s = shift
-            while s < stride * 8:
-                t = (x << s) & mask
-                x = ((x & ml) + (t & ml)) ^ ((x ^ t) & mh)
-                s <<= 1
+            # The whole row as one number: add it to itself, moved on by 1, 2, 4, ... pixels.
+            x, by = int.from_bytes(line, "little"), 8 * ch
+            while by < 8 * stride:
+                t = x << by & low + high
+                x = (x & low) + (t & low) ^ (x ^ t) & high  # no carry from one byte to the next
+                by *= 2
             cur = x.to_bytes(stride, "little")
-            prev_int = x
-        elif f == 2:
-            if prev_int is None:
-                prev_int = int.from_bytes(prev, "little")
-            x = int.from_bytes(line, "little")
-            x = ((x & ml) + (prev_int & ml)) ^ ((x ^ prev_int) & mh)
-            cur = x.to_bytes(stride, "little")
-            prev_int = x
-        elif f == 3:
-            buf = bytearray(stride)
-            for c in range(ch):
-                a = 0
-                out = bytearray()
-                app = out.append
-                for lv, bv in zip(line[c::ch], prev[c::ch]):
-                    a = (lv + ((a + bv) >> 1)) & 255
-                    app(a)
-                buf[c::ch] = out
-            cur = bytes(buf)
-            prev_int = None
         else:
-            # Paeth: |p - a| = |b - c|, |p - b| = |a - c|, |p - c| = |(b - c) + (a - c)|.
-            buf = bytearray(stride)
-            for c in range(ch):
-                a = pc = 0
-                out = bytearray()
-                app = out.append
-                for lv, bv in zip(line[c::ch], prev[c::ch]):
-                    t = bv - pc
-                    u = a - pc
-                    pa = -t if t < 0 else t
-                    pb = -u if u < 0 else u
-                    d = t + u
-                    pd = -d if d < 0 else d
-                    if pa <= pb and pa <= pd:
-                        a = (lv + a) & 255
-                    elif pb <= pd:
-                        a = (lv + bv) & 255
-                    else:
-                        a = (lv + pc) & 255
-                    pc = bv
-                    app(a)
-                buf[c::ch] = out
-            cur = bytes(buf)
-            prev_int = None
-        rows_append(cur)
+            cur = bytearray(line)
+            for i in range(stride):
+                a = cur[i - ch] if i >= ch else 0
+                b = prev[i]
+                if f == 2:
+                    cur[i] = (cur[i] + b) & 255
+                elif f == 3:
+                    cur[i] = (cur[i] + ((a + b) >> 1)) & 255
+                else:
+                    c = prev[i - ch] if i >= ch else 0
+                    p = a + b - c
+                    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                    pr = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+                    cur[i] = (cur[i] + pr) & 255
+            cur = bytes(cur)
+        rows.append(cur)
         prev = cur
     return w, h, ch, color, rows
+
+
+def add_up(rows):
+    """The sums of the columns. Only a few rows go in nested maps, as thousands overflow the stack."""
+    return list(reduce(lambda a, b: map(add, a, b), rows) if len(rows) < 10 else map(sum, zip(*rows)))
 
 
 def png_shrink(w, h, ch, rows, k):
@@ -471,129 +434,49 @@ def png_shrink(w, h, ch, rows, k):
     ow, oh = w // kx, h // ky
     # Fold partial boxes into the last column and row without changing preview dimensions.
     last_x = (ow - 1) * kx
-    out_full = (ow - 1) * ch
-    full_w = last_x * ch
-    step = kx * ch
-    tail_cols = w - last_x
-    luts = {}
-    opaque_row = b"\xff" * w if ch == 4 else None
+
+    def boxes(band):
+        if len(band) > 8:
+            band = [add_up(band)]
+        return add_up([r[x:last_x:kx] for r in band for x in range(kx)]) + [sum(sum(r[last_x:]) for r in band)]
+
+    def divide(sums, by, half):
+        return bytes(map(floordiv, map(add, sums, half), by))
+
     out = []
-    out_append = out.append
     for oy in range(oh):
         band = rows[oy * ky : h if oy == oh - 1 else (oy + 1) * ky]
-        bh = len(band)
-        area = kx * bh
-        half_area = area >> 1
-        tail_area = tail_cols * bh
-        half_tail = tail_area >> 1
-        lut = luts.get(area)
-        if lut is None and area <= 256:
-            lut = bytes((s + half_area) // area for s in range(255 * area + 1))
-            luts[area] = lut
-        line = bytearray(ow * ch)
-        if ch == 4 and all(r[3::4] == opaque_row for r in band):
-            # When alpha is 255 everywhere in the band, alpha weighting reduces exactly to a box average.
-            for c in range(3):
-                if ow > 1:
-                    if kx == 2 and bh == 2:
-                        r0, r1 = band
-                        acc = map(
-                            add,
-                            map(add, r0[c:full_w:step], r0[4 + c : full_w : step]),
-                            map(add, r1[c:full_w:step], r1[4 + c : full_w : step]),
-                        )
-                    else:
-                        acc = [0] * (ow - 1)
-                        for r in band:
-                            for j in range(kx):
-                                acc = map(add, acc, r[j * 4 + c : full_w : step])
-                    line[c:out_full:4] = (
-                        bytes(map(lut.__getitem__, acc))
-                        if lut is not None
-                        else bytes((s + half_area) // area for s in acc)
-                    )
-                tail = sum(sum(r[full_w + c :: 4]) for r in band)
-                line[out_full + c] = (tail + half_tail) // tail_area
-            line[3::4] = b"\xff" * ow
-        elif ch == 4:
-            if ow > 1:
-                sa = [0] * (ow - 1)
-                sr = [0] * (ow - 1)
-                sg = [0] * (ow - 1)
-                sb = [0] * (ow - 1)
-                for r in band:
-                    for j in range(0, step, 4):
-                        aj = r[j + 3 : full_w : step]
-                        sa = map(add, sa, aj)
-                        sr = map(add, sr, map(mul, r[j : full_w : step], aj))
-                        sg = map(add, sg, map(mul, r[j + 1 : full_w : step], aj))
-                        sb = map(add, sb, map(mul, r[j + 2 : full_w : step], aj))
-                sa = list(sa)
-                line[0:out_full:4] = bytes((v + (a >> 1)) // a if a else 0 for v, a in zip(sr, sa))
-                line[1:out_full:4] = bytes((v + (a >> 1)) // a if a else 0 for v, a in zip(sg, sa))
-                line[2:out_full:4] = bytes((v + (a >> 1)) // a if a else 0 for v, a in zip(sb, sa))
-                line[3:out_full:4] = (
-                    bytes(map(lut.__getitem__, sa))
-                    if lut is not None
-                    else bytes((a + half_area) // area for a in sa)
-                )
-            ta = tr = tg = tb = 0
-            for r in band:
-                at = r[full_w + 3 :: 4]
-                ta += sum(at)
-                tr += sum(map(mul, r[full_w::4], at))
-                tg += sum(map(mul, r[full_w + 1 :: 4], at))
-                tb += sum(map(mul, r[full_w + 2 :: 4], at))
-            if ta:
-                th = ta >> 1
-                line[out_full] = (tr + th) // ta
-                line[out_full + 1] = (tg + th) // ta
-                line[out_full + 2] = (tb + th) // ta
-            line[out_full + 3] = (ta + half_tail) // tail_area
-        else:
-            for c in range(ch):
-                if ow > 1:
-                    if kx == 2 and bh == 2:
-                        r0, r1 = band
-                        acc = map(
-                            add,
-                            map(add, r0[c:full_w:step], r0[ch + c : full_w : step]),
-                            map(add, r1[c:full_w:step], r1[ch + c : full_w : step]),
-                        )
-                    else:
-                        acc = [0] * (ow - 1)
-                        for r in band:
-                            for j in range(kx):
-                                acc = map(add, acc, r[j * ch + c : full_w : step])
-                    line[c:out_full:ch] = (
-                        bytes(map(lut.__getitem__, acc))
-                        if lut is not None
-                        else bytes((s + half_area) // area for s in acc)
-                    )
-                tail = sum(sum(r[full_w + c :: ch]) for r in band)
-                line[out_full + c] = (tail + half_tail) // tail_area
-        out_append(bytes(line))
+        by = [kx * len(band)] * (ow - 1) + [(w - last_x) * len(band)]
+        half = [n >> 1 for n in by]
+        alpha = [r[3::4] for r in band] if ch == 4 else []
+        clear = any(a.strip(b"\xff") for a in alpha)
+        line = bytearray(b"\xff" * (ow * ch))
+        if clear:
+            sums = boxes(alpha)
+            line[3::4] = divide(sums, by, half)
+            by, half = [a or 1 for a in sums], [a >> 1 for a in sums]
+        for c in range(min(ch, 3)):
+            plane = [r[c::ch] for r in band]
+            if clear:
+                plane = [list(map(mul, p, a)) for p, a in zip(plane, alpha)]
+            line[c::ch] = divide(boxes(plane), by, half)
+        out.append(bytes(line))
     return ow, oh, out
 
 
 def png_write(w, h, ch, color, rows):
-    stride = w * ch
-    shift = ch * 8
-    ml, mh, mask = _swar_masks(stride)
     raw = bytearray()
-    append = raw.append
-    extend = raw.extend
-    for r in rows:  # Sub filter, as bob writes it
-        x = int.from_bytes(r, "little")
-        y = (x << shift) & mask
-        append(1)
-        extend((((x | mh) - (y & ml)) ^ ((x ^ ~y) & mh)).to_bytes(stride, "little"))
+    high = int.from_bytes(b"\x80" * (w * ch), "little")
+    for r in rows:  # Sub filter, as bob writes it: all bytes of a row at once, with no borrow between them
+        a, b = (int.from_bytes(v, "little") for v in (r, bytes(ch) + r[:-ch]))
+        raw.append(1)
+        raw += ((a | high) - (b & ~high) ^ (a ^ ~b) & high).to_bytes(w * ch, "little")
 
     def chunk(kind, body):
         return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
 
     ihdr = struct.pack(">IIBBBBB", w, h, 8, color, 0, 0, 0)
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
 
 
 def png_for_agent(path, width=SHOW_WIDTH):

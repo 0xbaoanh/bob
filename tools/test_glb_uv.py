@@ -154,6 +154,17 @@ class UvTests(unittest.TestCase):
         self.assertEqual(uvs, [(0.0, 0.0)] * 6)
         self.assertEqual(len(doc['accessors']), 4)
 
+    def test_a_file_that_is_cut_short_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'a.glb')
+            write_glb(path, {'asset': {'version': '2.0'}, 'buffers': [{'byteLength': 8}]}, bytearray(8))
+            read_glb(path)
+            data = open(path, 'rb').read()
+            with open(path, 'wb') as f:
+                f.write(data[:-4])
+            with self.assertRaisesRegex(ValueError, 'cut short'):
+                read_glb(path)
+
     def test_camera_only_scene_stays_json_only(self):
         doc = {
             'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}],

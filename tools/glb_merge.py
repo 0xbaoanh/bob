@@ -55,8 +55,7 @@ def join(doc, binary, nodes, prims):
         order += [len(pos) + k for k, in numbers(doc, binary, prim['indices'])]
         p, n = placed(node_matrix(doc['nodes'][i]), *(numbers(doc, binary, prim['attributes'][a]) for a in ('POSITION', 'NORMAL')))
         pos += p
-        hypot = math.hypot
-        nrm += [((x / d, y / d, z / d) if (d := hypot(x, y, z)) else (x, y, z)) for x, y, z in n]
+        nrm += [(x / d, y / d, z / d) for x, y, z in n for d in (math.hypot(x, y, z) or 1,)]
         for name, index in prim['attributes'].items():
             if name not in ('POSITION', 'NORMAL'):
                 others.setdefault(name, []).extend(items(doc, binary, index))

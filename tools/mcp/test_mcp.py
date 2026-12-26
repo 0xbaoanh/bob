@@ -519,6 +519,22 @@ def test_preview_edges():
     rows = [bytes(12)] * 2 + [bytes(8) + bytes([255, 0, 0, 255])]
     check(m.png_shrink(3, 3, 4, rows, 2)[2] == [bytes([255, 0, 0, 28])],
           "png: weight the last pixel by alpha over the full source area")
+    for ch in (3, 4):  # a factor of 512 once put 262,144 maps into each other, which ended the server
+        w, h, small = m.png_shrink(1024, 1024, ch, [bytes([9, 8, 7, 255][:ch]) * 1024] * 1024, 512)
+        check((w, h, small) == (2, 2, [bytes([9, 8, 7, 255][:ch]) * 2] * 2), "png: a large factor, %d channels" % ch)
+    rows = [bytes((x * x + 91 * x * y + 7 * y) & (255 if x % 4 < 3 else x) for x in range(23 * 4)) for y in range(17)]
+    kept = m.png_read(m.png_write(23, 17, 4, 6, rows))[4]
+    check(kept == rows, "png: written and read again")
+    for k in (2, 3, 5, 30):
+        w, h, small = m.png_shrink(23, 17, 4, rows, k)
+        for oy in range(h):
+            for ox in range(w):
+                box = [rows[y][4 * x:4 * x + 4] for y in range(oy * k, 17 if oy == h - 1 else oy * k + k)
+                       for x in range(ox * k, 23 if ox == w - 1 else ox * k + k)]
+                a = sum(p[3] for p in box)
+                want = [(sum(p[c] * p[3] for p in box) + a // 2) // a if a else 0 for c in range(3)] + [(a + len(box) // 2) // len(box)]
+                if list(small[oy][4 * ox:4 * ox + 4]) != want:
+                    check(False, "png: box %d, %d of factor %d" % (ox, oy, k))
 
 
 def test_batch_output_case(d):
