@@ -20,6 +20,8 @@ pub struct View {
     h: usize,
     /// How far off what it sees still matters.
     reach: Real,
+    /// See `flat`.
+    at: [f64x4; 5],
 }
 
 /// Sums by calls, which are shorter where a few nanoseconds do not matter, and take less than copies.
@@ -91,16 +93,15 @@ impl View {
     /// Where a point is in the picture, and how deep.
     #[inline(never)]
     fn place(&self, p: &V3) -> V3 {
-        let q = self.see(*p);
-        let k = if self.far > rl(0.0) { rl(1.0) } else { 1.0 / q.z };
-        let (cx, cy) = self.mid();
-        v3(cx + q.x * k, cy - q.y * k, (1.0 - q.z * self.far) * k)
+        let [x, y, w, d] = seen(&self.at, *p).to_array();
+        let k = 1.0 / rl(w);
+        v3(k * x, k * y, k * d)
     }
 
-    /// Where it is, and then what a metre along each axis adds to x, y, how far off and depth, the first two and the
+    /// Sets `at`: where it is, and then what a metre along each axis adds to x, y, how far off and depth, the first two and the
     /// last times how far off, or that is 1 if nothing gets smaller; and what they are at the place it is.
     #[inline(never)]
-    fn flat(&self) -> [f64x4; 5] {
+    fn flat(mut self) -> View {
         let (cx, cy) = self.mid();
         let at = |q: V3| {
             let w = if self.far > rl(0.0) { rl(1.0) } else { q.z };
@@ -108,7 +109,8 @@ impl View {
         };
         let o = at(V3::zero());
         let along = |a: V3| at(v3(a.dot(self.r), a.dot(self.u), a.dot(self.f))) - o;
-        [wide(self.o), along(AXES[0]), along(AXES[1]), along(AXES[2]), o]
+        self.at = [wide(self.o), along(AXES[0]), along(AXES[1]), along(AXES[2]), o];
+        self
     }
 
     /// The ray through a point of the picture, 1 m ahead long.
@@ -135,18 +137,18 @@ impl View {
     fn map(o: &V3, f: &V3, size: Real, n: usize, deep: Real) -> View {
         let (r, u) = onb(*f);
         let k = n.f() * rl(0.5) / size;
-        View { o: *o, f: *f, r: r.mul(k), u: u.mul(k), far: if deep > rl(0.0) { 1.0 / deep } else { deep }, w: n, h: n, reach: rl(1e300) }
+        View { o: *o, f: *f, r: r.mul(k), u: u.mul(k), far: if deep > rl(0.0) { 1.0 / deep } else { deep }, w: n, h: n, reach: rl(1e300), at: [f64x4::splat(0.0); 5] }.flat()
     }
 }
 
-/// Where p is by `flat`.
+/// Where p is by `at` of a view.
 #[inline(always)]
 fn seen(m: &[f64x4; 5], p: V3) -> f64x4 {
     let [x, y, z, _] = (wide(p) - m[0]).to_array();
     m[1] * f64x4::splat(x) + m[2] * f64x4::splat(y) + m[3] * f64x4::splat(z) + m[4]
 }
 
-/// Puts where the corners c are by `flat` into q, and then their depths. The least and the most of x, y and how far
+/// Puts where the corners c are by m, `at` of a view, into q, and then their depths. The least and the most of x, y and how far
 /// off: of a triangle that is partly behind, all.
 #[inline(never)]
 fn shape(m: &[f64x4; 5], c: &[V3; 3], q: &mut [V3; 4]) -> (V3, V3) {
@@ -265,12 +267,12 @@ impl Sheet<'_> {
 
     /// Draws a triangle.
     #[inline(never)]
-    fn tri(&mut self, m: &[f64x4; 5], reach: Real, c: &[V3; 3], id: u32) {
+    fn tri(&mut self, v: &View, c: &[V3; 3], id: u32) {
         let mut q = [V3::zero(); 4];
-        let (lo, hi) = shape(m, c, &mut q);
+        let (lo, hi) = shape(&v.at, c, &mut q);
         // Many of a map are too small to be seen.
         let none = |a: Real, b: Real| self.per == 1 && (b + 0.5).floor() == (a + 0.5).floor();
-        if hi.z <= rl(0.0) || lo.z > reach || hi.x <= rl(0.0) || hi.y <= self.a.x || lo.y >= self.a.y || lo.x >= self.a.z || none(lo.x, hi.x) || none(lo.y, hi.y) {
+        if hi.z <= rl(0.0) || lo.z > v.reach || hi.x <= rl(0.0) || hi.y <= self.a.x || lo.y >= self.a.y || lo.x >= self.a.z || none(lo.x, hi.x) || none(lo.y, hi.y) {
             return;
         }
         // How far inside of each side a point is, over how far off: 1 there at the other corner. That holds for
@@ -520,12 +522,11 @@ impl<'a> Stage<'a> {
         if let (Some(g), true) = (self.c.ground, kinds >= 8) {
             s.fill(&[z, z, z, v.plane(&z.mul(g.0), &z)], V3::zero(), V3::splat(rl(1e6)), GROUND);
         }
-        let to = v.flat();
         let (cx, side) = (if v.far > rl(0.0) { rl(0.0) } else { v.mid().0 }, rl(v.w.f()));
         let much = (cx * cx + v.r.len2()).sqrt();
         for (k, list) in list.chunks(32).enumerate() {
             if let (Some((mid, r)), 1) = (self.balls.get(k), per) {
-                let [x, y, off, _] = seen(&to, *mid).to_array();
+                let [x, y, off, _] = seen(&v.at, *mid).to_array();
                 let (x, y, off) = (rl(x), rl(y), rl(off));
                 if fmin(fmin(x, y), off * side - fmax(x, y)) + much * *r <= rl(0.0) || off + *r <= rl(0.0) || off - *r > v.reach {
                     continue;
@@ -543,9 +544,9 @@ impl<'a> Stage<'a> {
                     let side = t.e1.cross(if v.far > rl(0.0) { v.f } else { t.p0.sub(v.o) }).norm_in();
                     let (a, b) = (side.mul(t.e2.x), side.mul(t.e2.x + t.e2.y));
                     c = [t.p0.sub(a), t.p0.add(a), q.sub(b)];
-                    s.tri(&to, v.reach, &[c[1], q.add(b), c[2]], id);
+                    s.tri(v, &[c[1], q.add(b), c[2]], id);
                 }
-                s.tri(&to, v.reach, &c, id);
+                s.tri(v, &c, id);
             }
         }
         let mut out = one(s.d);
@@ -559,7 +560,7 @@ impl<'a> Stage<'a> {
         let v = self.v;
         let mut out = lists(v.h.wrapping_add(BAND - 1) / BAND);
         let (mut a4, mut b4) = (V3::splat(rl(1e300)), V3::splat(rl(-1e300)));
-        let (to, mut q) = (v.flat(), [V3::zero(); 4]);
+        let mut q = [V3::zero(); 4];
         for i in 0..self.c.bvh.tris.len().wrapping_add(self.c.hair.tris.len()).u32_in() {
             let (t, m, id) = self.part(i);
             let x = if id < HAIR { t.e1.cross(t.e2) } else { V3::zero() };
@@ -567,7 +568,7 @@ impl<'a> Stage<'a> {
             let (by, much) = (t.p0.sub(v.o).dot(x), x.len());
             let mid = t.p0.mul(rl(3.0)).add(t.e1).add(t.e2).mul(much);
             let at = [t.p0, t.p0.add(t.e1), last];
-            let (lo, hi) = shape(&to, &at, &mut q);
+            let (lo, hi) = shape(&v.at, &at, &mut q);
             let r = r * v.u.len() / fmax(lo.z, rl(1e-3));
             let (a, end) = (lo.y - r, if hi.z > rl(0.0) { hi.y + r } else { rl(0.0) });
             for (k, x) in [v3(by, much, rl(0.0)), mid].iter().enumerate() {
@@ -614,12 +615,16 @@ impl<'a> Stage<'a> {
     #[inline(never)]
     fn lit(&self, map: usize, p: &V3, ng: &V3, soft: Real) -> Real {
         let v = self.views.at(map);
+        let inside = |x: Real, y: Real, row: Real| fmin(x, y) >= rl(4.5) && fmax(x, y) <= row - 4.5;
         let z = v.place(p).z;
         // Pixels to a metre there, and how much deeper a metre on is, for a metre off.
         let (one, e) = if v.far > rl(0.0) { (rl(1.0), v.far) } else { (z, z) };
         let size = v.r.len();
         // From a little off the surface, as a curved one is flat between its corners.
         let a = v.place(&p.on(ng, 1.5 / (size * one)));
+        if !(fmax(a.z, v.far) > rl(0.0) && inside(a.x, a.y, rl(v.w.f()))) {
+            return rl(-1.0);
+        }
         // The depth that the surface itself has at each point round about.
         let s = v.plane(p, ng);
         let (mut dark, mut had) = (rl(0.0), false);
@@ -636,10 +641,7 @@ impl<'a> Stage<'a> {
             let c = rl([1.0, 0.25, 0.0625][n % 3]);
             let row = v.w.wrapping_shr(n.u32_in().wrapping_mul(2));
             let (x, y) = (a.x * c, a.y * c);
-            if !(fmax(a.z, v.far) > rl(0.0) && fmin(x, y) >= rl(4.5) && fmax(x, y) <= row.f() - rl(4.5)) {
-                if last {
-                    return rl(-1.0);
-                }
+            if !inside(x, y, rl(row.f())) {
                 continue;
             }
             let k = 0.7 / (size * c) * e;
@@ -1321,6 +1323,7 @@ impl<'a> Stage<'a> {
         let snap = |a: Real, b: Real| ((a + b) * 0.5 / (k * 16.0) + 0.5).floor() * (k * 16.0);
         v.o = v.o.on(&v.r, snap(a.x, b.x) / v.r.dot(v.r)).on(&v.u, snap(a.y, b.y) / v.u.dot(v.u));
         (v.r, v.u) = (v.r.mul(1.0 / k), v.u.mul(1.0 / k));
+        *v = v.flat();
         false
     }
 
@@ -1468,7 +1471,7 @@ pub fn draw(c: &Ctx, cam: &Cam, w: usize, h: usize, lo: V3, hi: V3, threads: usi
     let k = rl(h.f()) * 0.5 / if cam.ortho { cam.ortho_h } else { cam.tan_half };
     let (mid, ball) = (lo.add(hi).mul(rl(0.5)), hi.to(lo) * 0.5 + 1e-3);
     let far = if cam.ortho { 0.25 / (mid.to(cam.pos) + ball) } else { rl(0.0) };
-    let v = View { o: cam.pos, f: cam.fwd, r: cam.right.mul(k), u: cam.up.mul(k), far, w, h, reach: rl(1e300) };
+    let v = View { o: cam.pos, f: cam.fwd, r: cam.right.mul(k), u: cam.up.mul(k), far, w, h, reach: rl(1e300), at: [f64x4::splat(0.0); 5] }.flat();
     let (mut kind, mut clear) = (Vec::new(), false);
     for m in c.mats {
         let thin = m.alpha < rl(1.0) || m.transmission > rl(0.0) && m.metallic < rl(1.0);
