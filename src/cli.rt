@@ -736,8 +736,9 @@ fn picture(it: &mut Interp, src: &str, o: &Opts, k: usize, n: usize, fps: usize)
     let (most, mut moments) = (moments, moments);
     if most > 1 {
         // As many as it takes for what moves to go 1.5 pixels between them, or 2 if they get few samples.
-        let mut was = Scene::new();
-        std::mem::swap(&mut was, &mut it.scene);
+        // In a box: a move of a scene copies 1,400 bytes.
+        let mut was = Box::new(Scene::new());
+        std::mem::swap(&mut *was, &mut it.scene);
         std::mem::swap(&mut was.images, &mut it.scene.images);
         let (mut far, mut at, mut r) = (rl(0.0), open * 0.4, Ok(()));
         while at < open * 1.1 && r.is_ok() {
@@ -929,8 +930,8 @@ fn film(it: &mut Interp, chosen: &Vec<usize>, src: &str, o: &Opts, n: usize, fps
     let mut bad = Ok(());
     let mut still = String::new();
     let mut k = 0;
-    let mut scene = Scene::new();
-    std::mem::swap(&mut scene, &mut it.scene);
+    let mut scene = Box::new(Scene::new());
+    std::mem::swap(&mut *scene, &mut it.scene);
     let mut spans = std::mem::take(&mut scene.clips);
     it.posing = true;
     let named = !spans.is_empty();
@@ -986,7 +987,7 @@ fn film(it: &mut Interp, chosen: &Vec<usize>, src: &str, o: &Opts, n: usize, fps
     }
     it.pick = 0;
     it.posing = false;
-    std::mem::swap(&mut scene, &mut it.scene);
+    std::mem::swap(&mut *scene, &mut it.scene);
     let_go(scene);
     for t in takes.iter_mut() {
         if t.path.len() < k || t.key == 0 {
