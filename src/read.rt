@@ -520,7 +520,10 @@ impl<'a> Gltf<'a> {
 #[inline(never)]
 pub fn gltf(j: &Json, files: &Vec<(String, Vec<u8>)>, bin: &[u8], got: &mut Loaded) {
     let mut g = Gltf { j, files, bin, lists: Vec::new() };
-    for k in 0..6usize {
+    let mut nth = 0usize;
+    while nth < 6 {
+        let k = nth;
+        nth = nth.up();
         g.lists.put(j.list(0, k));
     }
     got.bad = j.bad;
@@ -892,7 +895,9 @@ pub fn stl(b: &[u8], m: &mut Mesh) -> bool {
     for _ in 0..n {
         r.i = r.i.plus(12);
         let mut f = Vec::new();
-        for _ in 0..3 {
+        let mut nth = 0;
+        while nth < 3 {
+            nth = nth.up();
             let (x, y, z) = (r.next(6), r.next(6), r.next(6));
             f.put(m.add_vert(v3(x, y, z)));
         }
