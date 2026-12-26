@@ -1009,7 +1009,8 @@ fn coats(sc: &mut Scene, chosen: &Vec<usize>, start: std::time::Instant, held: &
         }
     }
     let (mut out, mut sum) = (Vec::new(), Vec::new());
-    let size = std::mem::replace(&mut sc.render.width, 8);
+    // The picture that comes with them is not kept.
+    let size = (std::mem::replace(&mut sc.render.width, 8), std::mem::replace(&mut sc.render.spp, 1));
     for i in chosen {
         out.put(*i);
         let much = much(sc, *i);
@@ -1048,7 +1049,7 @@ fn coats(sc: &mut Scene, chosen: &Vec<usize>, start: std::time::Instant, held: &
         let_go(rest);
         let_go(m);
     }
-    sc.render.width = size;
+    (sc.render.width, sc.render.spp) = size;
     free!(sum);
     Ok(out)
 }
