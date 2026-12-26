@@ -117,6 +117,13 @@ _arm = cyl(0.03, 0.2, z0=0, segs=16) | remesh(0.012) | mat("coat", color=(0.8,0.
                 self.assertEqual(files[0], files[1], kind)
         self.assertNotIn("strands", evaluate(BALL + " | fur()\n").stdout)
 
+    def test_a_part_that_is_not_seen_has_strands(self):
+        def coat(more):
+            return picture(BALL + more + "\ncamera((0,-0.9,0.1), (0,0,0), fov=17)\n" + EVEN + LOOK)
+        seen, unseen, none = coat(" | fur(length=0.02)"), coat(" | mat(alpha=0) | fur(length=0.02)"), coat(" | mat(alpha=0)")
+        self.assertLess(apart(seen, unseen), 10)
+        self.assertGreater(apart(none, unseen), 30)
+
     def test_wrong_values_are_told(self):
         for args, told in (("length=-1", "'length' must be 0 to"), ("density=50", "'density' must be 0 to 20"), ("lift=2", "'lift' must be 0 to 1"),
                            ("curl=-0.1", "'curl' must be 0 to 1"), ('clump="a"', "'clump' must be a number"), ('color="nocolor"', "'color' must be"),
