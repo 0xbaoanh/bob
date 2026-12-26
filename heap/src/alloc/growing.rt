@@ -6,7 +6,7 @@
 use core::operations::{
     addr, copy_bytes, copy_nonoverlapping, load, remap_pages, store, with_addr,
 };
-use super::{END, header_of, kept, lent};
+use super::{END, header_of, kept};
 use crate::size::MAPPING_UNIT;
 
 /// It leaves a size under `moves_under` to the caller, if a smaller mapping would do.
@@ -35,7 +35,7 @@ pub unsafe fn grow(
     }
 
     // A kept block's pages are ready, which saves more than the copy costs.
-    let new = kept::take_roomy(new_size, align);
+    let new = kept::take(new_size, new_size, align);
     if unsafe { addr(new) } == 0 {
         return unsafe { remap(block, size, new_size, align) };
     }

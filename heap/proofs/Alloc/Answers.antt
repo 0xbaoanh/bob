@@ -35,9 +35,6 @@ alloc-gets_new_zeros = record {
   returns = λ it _. grind;
 }
 
-pub alloc-is_medium : needs.alloc-is_medium-needs
-alloc-is_medium = record { returns = λ it. grind }
-
 pub alloc-declining : needs.alloc-declining-needs
 alloc-declining = record { returns = λ it. grind }
 
@@ -49,12 +46,6 @@ alloc-padding = record {
   overflow_add-result = λ it. let space = space_at_least it.target in grind;
   returns = λ it. grind;
 }
-
-pub alloc-lent-room_for : needs.alloc-lent-room_for-needs
-alloc-lent-room_for = record { returns = λ it. grind }
-
-pub alloc-outgrows : needs.alloc-outgrows-needs
-alloc-outgrows = record { returns = λ it. grind }
 
 pub alloc-kept-kept_like : needs.alloc-kept-kept_like-needs
 alloc-kept-kept_like = record { overflow_sub-result = λ it. omega }

@@ -60,38 +60,6 @@ pub hints-home-returns : needs.hints-home-returns-goal
 hints-home-returns known =
     grind_qf
 
-pub hints-room_in-returns-then-bin-lt77 : needs.hints-room_in-returns-then-bin-lt77-goal
-hints-room_in-returns-then-bin-lt77 known =
-    grind_qf
-
-pub hints-room_in-overflow_sub-larger : needs.hints-room_in-overflow_sub-larger-goal
-hints-room_in-overflow_sub-larger known =
-    grind_qf
-
-pub hints-room_in-overflow_add-result : needs.hints-room_in-overflow_add-result-goal
-hints-room_in-overflow_add-result known =
-    let space = space_at_least known.target in grind_qf
-
-pub hints-room_in-overflow_add-result-else : needs.hints-room_in-overflow_add-result-else-goal
-hints-room_in-overflow_add-result-else known =
-    let space = space_at_least known.target in grind_qf
-
-pub hints-room_in-overflow_add-result-then : needs.hints-room_in-overflow_add-result-then-goal
-hints-room_in-overflow_add-result-then known =
-    let space = space_at_least known.target in grind_qf
-
-pub hints-room_in-returns : needs.hints-room_in-returns-goal
-hints-room_in-returns known =
-    grind_qf
-
-pub hints-free_in-returns : needs.hints-free_in-returns-goal
-hints-free_in-returns known =
-    grind_qf
-
-pub hints-is_worth_marking-overflow_sub-result : needs.hints-is_worth_marking-overflow_sub-result-goal
-hints-is_worth_marking-overflow_sub-result known =
-    grind_qf
-
 pub hints-is_marked-overflow_mul-kind : needs.hints-is_marked-overflow_mul-kind-goal
 hints-is_marked-overflow_mul-kind known =
     let space = space_at_least known.target in grind_qf
@@ -212,35 +180,6 @@ pub hints-start_after-overflow_add-result : needs.hints-start_after-overflow_add
 hints-start_after-overflow_add-result known =
     let space = space_at_least known.target in grind_qf
 
-pub hints-with_kind-overflow_shl-result : needs.hints-with_kind-overflow_shl-result-goal
-hints-with_kind-overflow_shl-result known =
-    let wide = word_is_wide known.target in grind_qf
-
-pub hints-mark_all-overflow_mul-kind : needs.hints-mark_all-overflow_mul-kind-goal
-hints-mark_all-overflow_mul-kind known =
-    let space = space_at_least known.target in grind_qf
-
-pub hints-mark_all-cast-kind : needs.hints-mark_all-cast-kind-goal
-hints-mark_all-cast-kind known =
-    let space = space_at_least known.target in grind_qf
-
-pub hints-mark_all-overflow_add-kind : needs.hints-mark_all-overflow_add-kind-goal
-unfolding RattleSpecs.ThisTarget.usize_bits
-hints-mark_all-overflow_add-kind known =
-    let space = space_at_least known.target in grind_qf
-
-pub hints-mark_all-mark-requires : needs.hints-mark_all-mark-requires-goal
-hints-mark_all-mark-requires known =
-    grind_qf
-
-pub hints-mark_all-overflow_sub-left : needs.hints-mark_all-overflow_sub-left-goal
-hints-mark_all-overflow_sub-left known =
-    grind_qf
-
-pub hints-mark_all-loop-left-smaller : needs.hints-mark_all-loop-left-smaller-goal
-hints-mark_all-loop-left-smaller known =
-    let space = space_at_least known.target in grind_qf
-
 pub abandoned-reclaim_freed-loop-left-init : needs.abandoned-reclaim_freed-loop-left-init-goal
 abandoned-reclaim_freed-loop-left-init known =
     tt
@@ -329,22 +268,3 @@ pub abandoned-note_free-mark-requires : needs.abandoned-note_free-mark-requires-
 abandoned-note_free-mark-requires known =
     grind_qf
 
-pub abandoned-note_room-mark-requires : needs.abandoned-note_room-mark-requires-goal
-abandoned-note_room-mark-requires known =
-    grind_qf
-
-pub hints-serves-overflow_sub-kind : needs.hints-serves-overflow_sub-kind-goal
-hints-serves-overflow_sub-kind known =
-    grind_qf
-
-pub hints-serves-overflow_add-kind : needs.hints-serves-overflow_add-kind-goal
-hints-serves-overflow_add-kind known =
-    let space = space_at_least known.target in grind_qf
-
-pub hints-serves-overflow_sub-kind-else-mark-kind : needs.hints-serves-overflow_sub-kind-else-mark-kind-goal
-hints-serves-overflow_sub-kind-else-mark-kind known =
-    grind_qf
-
-pub hints-serves-overflow_add-kind-else-mark-kind : needs.hints-serves-overflow_add-kind-else-mark-kind-goal
-hints-serves-overflow_add-kind-else-mark-kind known =
-    let space = space_at_least known.target in grind_qf

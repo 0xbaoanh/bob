@@ -8,7 +8,7 @@
 
 use core::marker::Owns;
 use core::operations::{addr, load, swap, unmap_pages, with_addr};
-use super::{END, header_of, lent};
+use super::{END, header_of};
 use crate::{shared, vacant};
 
 const SLOTS: usize = 85;
@@ -35,14 +35,6 @@ pub fn take(size: usize, like: usize, align: usize) -> *mut u8
         slot += 1;
     }
     0 as *mut u8
-}
-
-/// For a block that is growing. The more room it gets, the less it is copied.
-pub fn take_roomy(size: usize, align: usize) -> *mut u8
-    requires { specs.IsAlignment align }
-    ensures* { specs.kept.taken result size align }
-{
-    take(size, size, align)
 }
 
 pub fn has(size: usize) -> bool {

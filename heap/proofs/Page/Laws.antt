@@ -5,7 +5,6 @@
 mod Laws {𝓁} where
 from Prim.Native.String use String
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
-from Rattle.core.specs.Unsafe.Zeroed {𝓁} use zeros_at
 from Rattle.pool.crate.proofs.Laws.Basics {𝓁} use
     all_there, at_most, bytes_overlap, cond_in, each_join, each_learn, points_excludes, token_ends
 from Rattle.pool.crate.proofs.Laws.Fields {𝓁} use word_bounds
@@ -19,7 +18,7 @@ from Rattle.pool.specs.Layout use
     IsBlock, IsPage, IsSegment, Page, Segment, block_at, block_offset, field, inside, page_end,
     page_field, page_start, room_in, segment_field
 from Rattle.pool.specs.Pages use
-    name_of, Counts, Lists, blank, blocks, cut, empty_page, ended, free_list, frees, housed, lists,
+    name_of, Counts, Lists, blank, blocks, empty_page, ended, free_list, frees, housed, lists,
     living, owner, page_share, permit, popped, reserved, segment_share, some_blocks, whole_block
 from Rattle.pool.specs.Stack use Block
 from RattleAssertions.Assertion {𝓁} use Assertion, Resources, emp, ◌-∗◌, ◌∗◌, ◌⊢◌
@@ -401,22 +400,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           mono itself (choosing _ (i, refl) itself ⨾ same (mean one))
           ⨾ cond_in {b = eqb (block_at P i).address 0} false _ (blocks P (used + 1) ⋆ one)
               (grind (block_span P i it).not_null))
-
-    pub cut_none :
-        (used : ℕ) (p : Pointer) → p.address ≡ 0 → mean (blocks P used) ⊢ mean (cut P used p)
-    cut_none used p is_null = cond_in {b = eqb p.address 0} true (blocks P used) _ grind
-
-    pub cut_one : (used i : ℕ)
-        → IsBlock P i
-        → mean (blocks P (used + 1)) ∗ mean (permit P i ⋆ zeros_at (block_at P i) P.block_size)
-          ⊢ mean (cut P used (block_at P i))
-    cut_one used i it =
-        let one =
-          fsome ((j : ℕ) × (block_at P i ≡ block_at P j))
-            λ z. permit P z.0 ⋆ zeros_at (block_at P i) P.block_size in
-        mono itself (choosing _ (i, refl) itself ⨾ same (mean one))
-        ⨾ cond_in {b = eqb (block_at P i).address 0} false _ (blocks P (used + 1) ⋆ one)
-            (grind (block_span P i it).not_null)
 
     pub blocks_page : mean (some_blocks P) ⊢ truth (IsPage P)
     blocks_page = for_each λ used. second _ ⨾ lists_out used ⨾ for_each λ z. forget ⨾ give z.1.0

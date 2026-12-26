@@ -229,32 +229,6 @@ pub unsafe fn extend(page: *mut Page)
     }
 }
 
-/// A block from the unused end, if that is still zeros. This is null if it isn't, or if a freed block is ready.
-pub unsafe fn cut_zeros(page: *mut Page) -> *mut u8
-    ghost p: { specs.Page }
-    ghost used: { ℕ }
-    requires* { specs.fact (page ≡ specs.page_at p) }
-    requires* { specs.blocks p used }
-    ensures* { specs.cut p used result }
-{
-    unsafe {
-        if !(*page).is_new {
-            return 0 as *mut u8;
-        }
-        if operations::addr((*page).free) != 0 {
-            return 0 as *mut u8;
-        }
-        let index = (*page).capacity;
-        if index == (*page).reserved {
-            return 0 as *mut u8;
-        }
-        (*page).capacity = index + 1;
-        (*page).used += 1;
-        let start = (*page).start;
-        operations::with_addr(start, operations::addr(start) + index * (*page).block_size)
-    }
-}
-
 /// The block that has this address in it.
 pub unsafe fn block_of(page: *mut Page, inside: *mut u8) -> *mut Block
     ghost p: { specs.Page }

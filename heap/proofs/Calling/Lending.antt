@@ -46,21 +46,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           (usize_type, a_usize at) ]
         (specs.segment e) λ _. specs.slots.some_entry e.segment
 
-  abbrev pub abandoned_visits_lend_page : (e : specs.Entry) (index : ℕ) (bin : ℕ) → Spec
-  abandoned_visits_lend_page e index bin =
-      giving a_pointer
-        [ (raw_pointer_type, ptr (specs.header_of e.segment)),
-          (usize_type, a_usize index),
-          (usize_type, a_usize bin) ]
-        (specs.segment e)
-        λ result. specs.slots.some_entry e.segment ⋆ specs.slots.maybe_lent result bin
-
-  abbrev pub abandoned_visits_mark_of : (e : specs.Entry) (index : ℕ) → Spec
-  abandoned_visits_mark_of e index =
-      giving a_size
-        [ (raw_pointer_type, ptr (specs.header_of e.segment)), (usize_type, a_usize index) ]
-        (specs.segment e) λ _. specs.segment e
-
   abbrev pub lending_park : (e : specs.Entry) (j : ℕ) → Spec
   lending_park e j =
       giving nothing_much
@@ -131,41 +116,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                     (and_scalar here.basics _ (a_usize at) itself)))
                 λ _. Written.asking_fallibly refl B.wanted ⦃free = here.allocates⦄ asked)
           (any_out here.basics nothing_much)
-
-    pub to_abandoned_visits_lend_page :
-        Lists uses (calls_function private.abandoned-visits-lend_page-contract)
-        → (e : specs.Entry) (index : ℕ) (bin : ℕ)
-        → index < e.segment.page_count
-        → Call B τ t (callee private.abandoned-visits-lend_page-contract)
-            (abandoned_visits_lend_page e index bin)
-    to_abandoned_visits_lend_page listed e index bin asked =
-        calling here private.abandoned-visits-lend_page-contract (record {}) listed
-          (passing_ghost (record { e = e }) (abandoned_visits_lend_page e index bin))
-          (tt, refl) refl (one_down here)
-          (before refl
-            ⨾ only_starred
-                (and_scalar here.basics _ (ptr (specs.header_of e.segment))
-                    (and_scalar here.basics _ (a_usize index) (and_scalar here.basics _
-                    (a_usize bin) itself)))
-                λ _. Written.asking_fallibly refl B.wanted ⦃free = here.allocates⦄ asked)
-          (any_out here.basics a_pointer)
-
-    pub to_abandoned_visits_mark_of :
-        Lists uses (calls_function private.abandoned-visits-mark_of-contract)
-        → (e : specs.Entry) (index : ℕ)
-        → index < e.segment.page_count
-        → Call B τ t (callee private.abandoned-visits-mark_of-contract)
-            (abandoned_visits_mark_of e index)
-    to_abandoned_visits_mark_of listed e index asked =
-        calling here private.abandoned-visits-mark_of-contract (record {}) listed
-          (passing_ghost (record { e = e }) (abandoned_visits_mark_of e index))
-          (tt, refl) refl (one_down here)
-          (before refl
-            ⨾ only_starred
-                (and_scalar here.basics _ (ptr (specs.header_of e.segment))
-                    (and_scalar here.basics _ (a_usize index) itself))
-                λ _. Written.asking_fallibly refl B.wanted ⦃free = here.allocates⦄ asked)
-          (any_out here.basics a_size)
 
     pub to_lending_park :
         Lists uses (calls_function contracts.segment-lending-park-contract)
@@ -298,56 +248,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                   (fact1.1 along_it), a_usize at ]) itself
               (any_in G nothing_much)
               (body B t here τ e j at asked.1.0)
-
-  pub in_abandoned_visits_lend_page :
-      ((B : Budget) (t : Thread) (here : Here goals.abandoned-visits-lend_page-uses B t) (τ : Token)
-          (e : specs.Entry) (index : ℕ) (bin : ℕ)
-        → index < e.segment.page_count
-        → Body here τ src.abandoned-visits-lend_page (abandoned_visits_lend_page e index bin))
-      → goals.abandoned-visits-lend_page
-  in_abandoned_visits_lend_page body G B x uses _ _ =
-      starting_plain src.abandoned-visits-lend_page private.abandoned-visits-lend_page-contract B x
-          refl
-        λ allocates g τ t _ suits typed. do
-          let e = (ghost_of g.0).e
-          let index = nth_number g.0.models 1
-          let bin = nth_number g.0.models 2
-          have [ "pre" ] [ "arguments", "requires", "fact1", "pre" ] itself
-          are ←
-              learn [ "arguments" ]
-                (arguments_read G [ a_pointer, a_size, a_size ] g.0.models g.0.values typed)
-          asked ← learn [ "requires" ] (asked_possible _)
-          fact1 ← learn [ "fact1" ] itself
-          let here = entered goals.abandoned-visits-lend_page-uses G uses allocates suits
-          by_body here τ src.abandoned-visits-lend_page
-              (abandoned_visits_lend_page e index bin) refl refl typed
-              (are ∙ λ along_it. [ ptr (fact1 along_it), a_usize index, a_usize bin ]) itself
-              (any_in G a_pointer)
-              (body B t here τ e index bin asked.1.0)
-
-  pub in_abandoned_visits_mark_of :
-      ((B : Budget) (t : Thread) (here : Here goals.abandoned-visits-mark_of-uses B t) (τ : Token)
-          (e : specs.Entry) (index : ℕ)
-        → index < e.segment.page_count
-        → Body here τ src.abandoned-visits-mark_of (abandoned_visits_mark_of e index))
-      → goals.abandoned-visits-mark_of
-  in_abandoned_visits_mark_of body G B x uses _ _ =
-      starting_plain src.abandoned-visits-mark_of private.abandoned-visits-mark_of-contract B x refl
-        λ allocates g τ t _ suits typed. do
-          let e = (ghost_of g.0).e
-          let index = nth_number g.0.models 1
-          have [ "pre" ] [ "arguments", "requires", "fact1", "pre" ] itself
-          are ←
-              learn [ "arguments" ]
-                (arguments_read G [ a_pointer, a_size ] g.0.models g.0.values typed)
-          asked ← learn [ "requires" ] (asked_possible _)
-          fact1 ← learn [ "fact1" ] itself
-          let here = entered goals.abandoned-visits-mark_of-uses G uses allocates suits
-          by_body here τ src.abandoned-visits-mark_of
-              (abandoned_visits_mark_of e index) refl refl typed
-              (are ∙ λ along_it. [ ptr (fact1 along_it), a_usize index ]) itself
-              (any_in G a_size)
-              (body B t here τ e index asked.1.0)
 
   pub in_lending_park :
       ((B : Budget) (t : Thread) (here : Here goals.segment-lending-park-uses B t) (τ : Token)

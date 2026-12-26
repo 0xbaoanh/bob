@@ -20,8 +20,8 @@ use Rattle.pool.crate.contracts {𝓁} as private
 use Rattle.pool.crate.goals {𝓁} as goals
 use Rattle.pool.crate.invariants {𝓁} as invariants
 from Rattle.pool.crate.proofs.Alloc.Calls {𝓁} use
-    to_end_slot, to_first_slot, to_header_of, to_keep, to_kept_like, to_repay, to_replace,
-    to_reserve, to_room_for, to_room_of, to_settle, to_suits, to_take, to_unmap
+    to_end_slot, to_first_slot, to_header_of, to_keep, to_kept_like, to_replace, to_room_of,
+    to_suits, to_take, to_unmap
 from Rattle.pool.crate.proofs.Alloc.Laws {𝓁} use
     also_mapped, emptied, mend_mapping, refilled, unmapping
 use Rattle.pool.crate.proofs.Calling.Bodies {𝓁} as Bodies
@@ -485,26 +485,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           past_copies refl
           returning refl
           leaving [] refl (starred_result G _ _ _ (ptr null) (λ _. tt) (give refl ⨾ on_left _))
-
-  pub alloc-kept-take_roomy-by_hand : goals.alloc-kept-take_roomy
-  alloc-kept-take_roomy-by_hand G B x uses _ _ =
-      let used = goals.alloc-kept-take_roomy-uses in
-      implementing_listed src.alloc-kept-take_roomy [] contracts.alloc-kept-take_roomy-contract none
-        B x (known_by G B.callees used uses) refl refl
-        λ allocates g τ t _ suits. do
-          let instance allocating = allocates
-          let instance calm = entered B t suits
-          let size = nth_number g.0.models 0
-          let align = nth_number g.0.models 1
-          let space = space_at_least S.declarations.target
-          have [ "pre" ] [ "arguments", "requires", "_" ] itself
-          _ ← naming_size _ _ G 0 "arguments" refl
-          _ ← naming_size _ _ G 1 "arguments" refl
-          asked ← learn [ "requires" ] (asked_possible _)
-          let taking = λ (like : ℕ). to_take G B τ t suits used uses refl size like align asked.1.0
-          v ← calling_at directly (taking size) [] "last" refl itself
-          returning refl
-          leaving [ "last" ] refl (starred_result G _ _ _ v (λ _. tt) itself)
 
   pub alloc-kept-has-by_hand : goals.alloc-kept-has
   alloc-kept-has-by_hand G B x uses _ _ =

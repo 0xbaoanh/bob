@@ -3530,6 +3530,15 @@ fn unlike(a: V3, b: V3) -> bool {
     a.sub(b).len2() > 0.003 * a.add(b).len2()
 }
 
+/// The square of the way that a point goes on the picture, from p for the camera `c` to q for `d`. What stands still counts
+/// where it is seen, or if it `shows`.
+#[inline(never)]
+fn between(c: &Cam, d: &Cam, p: V3, q: V3, aspect: Real, shows: bool) -> Real {
+    let v = c.see(wide(p.sub(c.pos)), rl(1.0));
+    let u = v.sub(d.see(wide(q.sub(d.pos)), rl(1.0)));
+    if shows || p != q || v.z < rl(1e3) && v.x.abs() < 1.2 * aspect && v.y.abs() < rl(1.2) { u.x * u.x + u.y * u.y } else { rl(0.0) }
+}
+
 /// How far, in pixels, what a picture shows goes on it from the scene `a` to the scene `b`, which are alike but for
 /// their time; more than 1e4 if that cannot be told.
 #[inline(never)]
@@ -3550,34 +3559,25 @@ pub fn travel(a: &Scene, b: &Scene, held: &Held) -> Real {
     let none = Vec::new();
     let (c, d) = (frame_camera(a, &none, held.lo, held.hi, w / h), frame_camera(b, &none, held.lo, held.hi, w / h));
     let mut most = rl(0.0);
-    let mut go = |p: V3, q: V3, all: bool| {
-        let v = c.see(wide(p.sub(c.pos)), rl(1.0));
-        // What stands still counts where it is seen.
-        if all || v.z < rl(1e3) && v.x.abs() * h < 1.2 * w && v.y.abs() < rl(1.2) {
-            let v = v.sub(d.see(wide(q.sub(d.pos)), rl(1.0)));
-            most = fmax(most, v.x * v.x + v.y * v.y);
-        }
-    };
     let mut t = rl(1e6);
-    for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+    let mut i = 0u32;
+    while i < 4 {
+        calm();
         // The ground in the corners, and as near what may be above it.
-        let p = c.floor(rl(x), rl(y), w / h, held.lo.z, &mut t);
-        go(p, p, true);
+        let p = c.floor(rl(if i & 1 == 0 { -1.0 } else { 1.0 }), rl(if i < 2 { -1.0 } else { 1.0 }), w / h, held.lo.z, &mut t);
+        i = i.up();
+        most = fmax(most, between(&c, &d, p, p, w / h, true));
     }
     for ((_, p), (_, q)) in a.parts.iter().zip(b.parts.iter()) {
         much |= p.verts.len() != q.verts.len() || unlike(shows(&p.mat), shows(&q.mat));
         for (u, v) in p.verts.iter().zip(q.verts.iter()) {
             calm();
-            go(*u, *v, u != v);
+            most = fmax(most, between(&c, &d, *u, *v, w / h, false));
         }
     }
-    if much || far > rl(0.0) {
-        return rl(1e9);
-    }
-    most.sqrt() * h * 0.5
+    if much || far > rl(0.0) { rl(1e9) } else { most.sqrt() * h * 0.5 }
 }
 
-#[inline(never)]
 #[inline(never)]
 fn frame_camera(sc: &Scene, tris: &Vec<Tri>, lo: V3, hi: V3, aspect: Real) -> Cam {
     let c = &sc.camera;
@@ -5362,6 +5362,9 @@ fn par_rows(h: usize, n: usize, threads: usize, work: &Work) -> Rows {
 /// themselves.
 #[inline(never)]
 pub fn crew(threads: usize, f: &(dyn Fn() + Sync + Unconditional)) {
+    // Where little is left for the stacks, the heap gives back what freed lists still hold: it does that when it is
+    // refused memory. So much is not kept.
+    let _ = Vec::<u8>::new().try_reserve_exact(1 << 26);
     std::thread::scope(|scope| {
         for t in 0..threads {
             scope.spawn_with_stack(1 << 23, move || f());

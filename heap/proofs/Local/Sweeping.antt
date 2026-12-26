@@ -10,15 +10,12 @@ use Rattle.pool.crate.goals {𝓁} as goals
 from Rattle.pool.crate.proofs.Calling.Bodies {𝓁} use call, leave
 from Rattle.pool.crate.proofs.Calling.Left {𝓁} use
     to_abandoned_reclaim_all, to_abandoned_reclaim_in_turn
-from Rattle.pool.crate.proofs.Calling.Lent {𝓁} use to_lent_hand_back
 from Rattle.pool.crate.proofs.Calling.LocalCalls {𝓁} use
     to_local_free_delayed, to_local_free_empty_pages
 from Rattle.pool.crate.proofs.Calling.LocalEntries {𝓁} use in_local_trim
-from Rattle.pool.crate.proofs.Calling.Pages {𝓁} use in_local_give_back
 from Rattle.pool.crate.proofs.Calling.Recent {𝓁} use to_local_free_recent
-from Rattle.pool.crate.proofs.Calling.Run {𝓁} use to_run_end
 from Rattle.pool.crate.proofs.Calling.Spares {𝓁} use to_shared_spares
-from Rattle.pool.crate.proofs.Calling.Tally {𝓁} use to_lent_note_gain, to_lent_note_sweep
+from Rattle.pool.crate.proofs.Calling.Tally {𝓁} use to_lent_note_gain
 from Rattle.pool.crate.proofs.Calling.Vacant {𝓁} use to_vacant_clear
 from Rattle.pool.crate.proofs.Calling.Waiting {𝓁} use in_local_sweep_if_due, to_local_reopen_larger
 from Rattle.pool.crate.proofs.Laws.Division {𝓁} use usize_quotient, usize_remainder
@@ -82,19 +79,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
     _ ← call (to_vacant_clear here refl spares) [ "spares" ] "_" refl itself
     returning refl
     leave _ [ "pre", "recent" ] refl tt refl itself
-
-  pub local-give_back-by_hand : goals.local-give_back
-  local-give_back-by_hand = in_local_give_back λ _ _ here _ H most. do
-    have [ "pre" ] [ "pre", "recent", "run" ] itself
-    sound ← learn [ "pre" ] (state_sound H running [])
-    addressing refl sound.0
-    _ ← call (to_run_end here refl (local_field H 9)) [ "run" ] "run" refl itself
-    have [ "pre" ] [ "lent", "pre" ] (state_lent H running [])
-    addressing refl sound.0
-    _ ← call (to_lent_hand_back here refl (local_field H 8) most) [ "lent" ] "lent" refl itself
-    have [ "pre", "lent" ] [ "pre" ] (applied _)
-    returning refl
-    leave _ [ "pre", "recent", "run" ] refl tt refl itself
 
   pub local-sweep_if_due-by_hand : goals.local-sweep_if_due
   local-sweep_if_due-by_hand = in_local_sweep_if_due λ _ _ here _ H. do

@@ -47,6 +47,8 @@ def convert(name: str, source: str) -> str:
         # Bob's contracts are single-line annotations immediately before a body.
         source = re.sub(r"^    ensures \{ [^{}\n]+ \}$(?=\n\{)", "", source, flags=re.M)
     elif name == "main":
+        # The heap is Rattle's too: the other programs have that of their system.
+        edit("#[global_allocator]\nstatic HEAP: pool::Heap = pool::Heap;\n", "")
         edit("mod at;", "mod kernel;\nmod elementary;\nmod at;")
     elif name in ("mesh", "export"):
         edit("kernel::", "crate::kernel::")

@@ -9,11 +9,11 @@ from Rattle.pool.crate.proofs.Laws.Basics {𝓁} use cond_in, cond_out
 from Rattle.pool.crate.proofs.Laws.Spans {𝓁} use
     block_span, divides_trans, no_padding, padding, padding_less, rounded_up
 from Rattle.pool.crate.proofs.Page.Laws {𝓁} use permit_block
-from Rattle.pool.crate.proofs.Page.Lease {𝓁} use HasLeases, block_leased, zeros_leased
+from Rattle.pool.crate.proofs.Page.Lease {𝓁} use HasLeases, block_leased
 from Rattle.pool.specs.Basics use unless_failed
 from Rattle.pool.specs.Layout use Page, block_offset
-from Rattle.pool.specs.Leases {𝓁} use block_for, maybe_block, newly_leased, newly_zeroed
-from Rattle.pool.specs.Pages use cut, known, popped, some_blocks
+from Rattle.pool.specs.Leases {𝓁} use block_for, maybe_block, newly_leased
+from Rattle.pool.specs.Pages use known, popped, some_blocks
 from Rattle.pool.specs.Sizes use IsNatural
 from RattleAssertions.Assertion {𝓁} use Resources, ◌∗◌, ◌⊢◌
 from RattleAssertions.Quantifiers use truth
@@ -118,37 +118,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
         moved_unless_failed p p 0 _ _ omega (λ _. refl)
           (leased_from p p 0 size size align (ap (at_address p) omega) positive (λ _. refl)
             (omega, inl refl) λ aligned. divides_trans p.address 16 align aligned natural)
-
-    pub after_cut : (P : Page) (used : ℕ) (p : Pointer) (size align : ℕ)
-        → size ≤ P.block_size
-        → 0 < align
-        → 16 % align ≡ 0
-        → mean (known P) ∗ mean (cut P used p)
-          ⊢ mean (some_blocks P) ∗ mean (unless_failed p (newly_zeroed p size align))
-    after_cut P used p size align fits positive natural = by_cases (eqb p.address 0) refl
-      where
-        by_cases : (b : Bool)
-            → eqb p.address 0 ≡ b
-            → mean (known P) ∗ mean (cut P used p)
-              ⊢ mean (some_blocks P) ∗ mean (unless_failed p (newly_zeroed p size align))
-        by_cases true e =
-            second _ ⨾ cond_out true _ _ e ⨾ alone ⨾ mono (there_is _ used) (cond_in true _ _ e)
-        by_cases false e = by do
-          from [ "known", "cut" ]
-          have [ "cut" ] [ "blocks", "block" ] (cond_out false _ _ e)
-          (i, is_p) ← obtain "block" itself
-          is_block ← learn [ "block" ] (first _ ⨾ permit_block P i)
-          let whole_span = subst (λ r. IsSpan r P.block_size 16) (sym is_p) (block_span P i is_block)
-          let span : IsSpan p size align = record {
-            aligned = divides_trans p.address 16 align whole_span.aligned natural;
-            not_null = whole_span.not_null;
-            in_space = omega whole_span.in_space;
-          }
-          exact [ "blocks", "known", "block" ] (
-              mono (there_is _ (used + 1)) (
-                zeros_leased leases P i p size align is_p is_block fits positive
-                ⨾ give span
-                ⨾ cond_in false _ _ e))
 
     pub leased_aligned : (p : Pointer) (size align : ℕ)
         → 0 < align

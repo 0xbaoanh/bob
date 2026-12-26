@@ -26,8 +26,6 @@ from Rattle.pool.crate.proofs.Calling.Pages {𝓁} use
     in_local_enter, to_local_enter, to_page_set_owner, to_page_set_was_free, to_segment_start_page,
     to_segment_take_blank
 from Rattle.pool.crate.proofs.Calling.Recent {𝓁} use to_recent_open, to_recent_pop
-from Rattle.pool.crate.proofs.Calling.Run {𝓁} use to_run_end
-from Rattle.pool.crate.proofs.Calling.Tally {𝓁} use to_lent_count_unfilled
 from Rattle.pool.crate.proofs.Calling.Waiting {𝓁} use
     in_local_size_to_map, to_local_size_to_map, to_local_take_unfilled
 from Rattle.pool.crate.proofs.Calling.Zeros {𝓁} use to_local_reuse

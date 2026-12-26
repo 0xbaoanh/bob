@@ -11,11 +11,10 @@ from Rattle.pool.crate.proofs.Laws.Fields {𝓁} use masked, masked_field
 from Rattle.pool.crate.proofs.Laws.Shares {𝓁} use backs_segment, words_twice
 from Rattle.pool.crate.proofs.Segment.Statuses {𝓁} use count_changed, status_elsewhere, status_here
 from Rattle.pool.crate.proofs.Page.Laws {𝓁} use blocks_page
-from Rattle.pool.specs.Basics use has_flag, has_size, token
-from Rattle.pool.specs.Layout use
-    IsPage, Page, Segment, field, page_at, page_field, page_header, segment_field
+from Rattle.pool.specs.Basics use has_size, token
+from Rattle.pool.specs.Layout use IsPage, Page, Segment, page_at, page_header, segment_field
 from Rattle.pool.specs.Pages use
-    IsAt, backs, blank, held, in_bin, left_page, life_share, lists, living, segment_share, words
+    IsAt, backs, blank, held, in_bin, left_page, life_share, lists, segment_share, words
 from Rattle.pool.specs.Segments use
     Entry, Status, abandoned, is_held, is_used, parked, queued, segment, slot, unused, used_pages,
     with_status
@@ -37,7 +36,7 @@ from RattleSpecs.Contract {𝓁} use the_logic
 from RattleSpecs.Proofs.SepAssertion {𝓁} use
     along, applied, assuming, comm, first, forget, itself, mono, same, second, ◌⨾◌
 from RattleSpecs.Proofs.SepObtaining use obtain
-from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each, give, there_is
+from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each, give
 from RattleSpecs.Proofs.SepScript {𝓁} use by, exact, from, have, ◌>>=◌, ◌>>◌
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, true
@@ -146,24 +145,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
   small_bin : (P : Page) → mean (in_bin P P.bin) ⊢ truth (P.bin < full)
   small_bin P = for_each λ fits. forget ⨾ give (omega fits.0.0)
 
-  note_lent : (P : Page) (bin : ℕ)
-      → mean (in_bin P bin)
-        ⊢ exists λ b.
-          mean (has_flag (field P 16) b) ∗ (mean (has_flag (field P 16) b) -∗ mean (in_bin P bin))
-  unfolding living
-  note_lent P bin = for_each λ fits. by do
-    from [ "bin", "note", "rest" ]
-    b ← obtain "note" itself
-    exact [ "note", "bin", "rest" ] (
-        choosing _ b (
-          mono itself (
-            assuming _ _ _ (
-              comm _ _
-              ⨾ by do
-                from [ "note", "bin", "rest" ]
-                have [ "note" ] [ "note" ] (there_is (λ x. mean (has_flag (field P 16) x)) b)
-                exact [ "bin", "note", "rest" ] (give fits)))))
-
   -- ---- One page of a segment
 
   mod _ (e : Entry) (j : ℕ) (inside : j < e.segment.page_count) where
@@ -248,35 +229,3 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                         ⨾ along (λ x. mean (slot s j x)) (sym is_parked))
                     exact [ "segment", "slot" ] (applied _))))))
 
-    pub parked_note :
-        e.status j ≡ parked
-        → mean (segment e)
-          ⊢ exists λ b.
-            let note = mean (has_flag (page_field e.segment j 16) b) in
-            note ∗ (note -∗ mean (segment e))
-    parked_note is_parked = by do
-      let s = e.segment
-      let kept = [ "segment", "used", "held", "link", "words", "bin", "page" ]
-      from [ "segment" ]
-      have [ "segment" ] [ "slot", "segment" ] slot_lent
-      have [ "slot" ] [ "used", "held", "link", "page" ] (along (λ x. mean (slot s j x)) is_parked)
-      (P, at) ← obtain "page" itself
-      have [ "page" ] [ "words", "bin", "page" ] itself
-      b ← obtain "bin" (note_lent P P.bin)
-      have [ "bin" ] [ "note", "bin" ] itself
-      let of = λ (z : Segment × ℕ). mean (has_flag (page_field z.0 z.1 16) b)
-      let there : (P.segment, P.index) ≡ (s, j) = λ i. (at.0 i, at.1 i)
-      have [ "note" ] [ "note" ] (along of there)
-      exact ("note" ∷ kept) (
-          choosing _ b (
-            mono itself (
-              assuming _ _ _ (
-                comm _ _
-                ⨾ by do
-                  from ("note" ∷ kept)
-                  have [ "note" ] [ "note" ] (along of (sym there))
-                  have [ "bin", "note" ] [ "bin" ] (applied _)
-                  have [ "used", "held", "link", "words", "bin", "page" ] [ "slot" ] (
-                      mono itself (mono itself (mono itself (choosing _ (P, at) itself)))
-                      ⨾ along (λ x. mean (slot s j x)) (sym is_parked))
-                  exact [ "segment", "slot" ] (applied _)))))

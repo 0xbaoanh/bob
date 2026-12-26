@@ -3,11 +3,8 @@
 
 -- The segments of ended heaps on their stacks, and what they lend.
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
-from Rattle.pool.specs.Basics use if_null
-from Rattle.pool.specs.Layout use Page, Segment, header_of, page_at
-from Rattle.pool.specs.Pages use known
-from Rattle.pool.specs.Queue use unlinked
-from Rattle.pool.specs.Segments use Entry, Status, abandoned, loose, page_in, parked, segment
+from Rattle.pool.specs.Layout use Segment, header_of
+from Rattle.pool.specs.Segments use Entry, Status, abandoned, loose, parked, segment
 from Rattle.pool.specs.Sizes use bin_size
 from Rattle.pool.specs.Stack use stack
 from RattleLanguage.Types use Concrete, Declarations, array_of
@@ -49,13 +46,6 @@ mod _ {𝓁} ⦃D : Declarations⦄ where
 
   abbrev pub some_entry : Segment → Formula {𝓁}
   some_entry s = fsome (ℕ → Status) λ status. segment (record { segment = s; status = status })
-
-  abbrev pub lent_page : Pointer → (bin : ℕ) → Formula {𝓁}
-  lent_page p bin =
-      fsome ((P : Page) × (p ≡ page_at P)) λ z. known z.0 ⋆ unlinked p ⋆ page_in z.0 bin
-
-  abbrev pub maybe_lent : Pointer → (bin : ℕ) → Formula {𝓁}
-  maybe_lent p bin = if_null p ftrue (lent_page p bin)
 
   unfoldable pub stacks_at : (count : ℕ) → (ℕ → Pointer) → Formula {𝓁}
   stacks_at zero _ = ftrue

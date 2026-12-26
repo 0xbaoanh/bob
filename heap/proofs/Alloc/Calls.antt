@@ -211,24 +211,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
             λ _. Written.asking_fallibly refl B.wanted h)
           λ v _. starred_part _ _ (λ q. mean (taken q size align)) v
 
-    pub to_take_roomy :
-        IsCalled contracts.alloc-kept-take_roomy-contract
-        → (size align : ℕ) → IsAlignment align
-        → Calls contracts.alloc-kept-take_roomy-contract
-            (record {})
-            [ (usize_type, a_usize size), (usize_type, a_usize align) ]
-            emp
-            (λ v. mean (taken (pointer_of v) size align))
-            raw_pointer_type
-    to_take_roomy it size align h =
-        by_contract _
-          (callee contracts.alloc-kept-take_roomy-contract (record {}) it (tt, tt))
-          (scalars [ a_usize size, a_usize align ]) refl
-          (⊑_static, passed_on B t _ suits, calls_down B 1)
-          (only_starred (and_scalar G _ (a_usize size) (and_scalar G _ (a_usize align) itself))
-            λ _. Written.asking_fallibly refl B.wanted h)
-          λ v _. starred_part _ _ (λ q. mean (taken q size align)) v
-
     pub to_keep :
         IsCalled contracts.alloc-kept-keep-contract
         → (p : Pointer) (size : ℕ)
@@ -244,91 +226,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           (scalars [ ptr p, a_usize size ]) refl (⊑_static, passed_on B t _ suits, calls_down B 1)
           (only_starred (and_scalar G _ (ptr p) (and_scalar G _ (a_usize size) itself))
             λ _. asking_fallibly refl B.wanted tt)
-          λ _ _. forget
-
-    pub to_reserve :
-        IsCalled contracts.alloc-lent-reserve-contract
-        → Calls contracts.alloc-lent-reserve-contract
-            (record {})
-            []
-            emp
-            (a_size λ _. Unit {0})
-            usize_type
-    to_reserve it  =
-        by_contract _
-          (callee contracts.alloc-lent-reserve-contract (record {}) it (tt, tt))
-          (scalars []) refl (⊑_static, passed_on B t _ suits, calls_down B 1)
-          (itself ⨾ with_plain λ _. asking_fallibly refl B.wanted tt)
-          λ v typed. forget ⨾ give (number_of (scalar_model v), (size_by_model typed).0, tt)
-
-    pub to_room_for :
-        IsCalled contracts.alloc-lent-room_for-contract
-        → (size : ℕ)
-        → Calls contracts.alloc-lent-room_for-contract
-            (record {})
-            [ (usize_type, a_usize size) ]
-            emp
-            (a_size λ n. n < 16777216)
-            usize_type
-    to_room_for it size =
-        by_contract _
-          (callee contracts.alloc-lent-room_for-contract (record {}) it (tt, tt))
-          (scalars [ a_usize size ]) refl (⊑_static, passed_on B t _ suits, calls_down B 1)
-          (and_scalar G _ (a_usize size) itself ⨾ with_plain λ _. asking_fallibly refl B.wanted tt)
-          λ v typed.
-            plain_part G _ _ v
-            ⨾ for_each λ h. give (number_of (scalar_model v), (size_by_model typed).0, h.1.lower)
-
-    pub to_settle :
-        IsCalled contracts.alloc-lent-settle-contract
-        → (loan address : ℕ)
-        → Calls contracts.alloc-lent-settle-contract
-            (record {})
-            [ (usize_type, a_usize loan), (usize_type, a_usize address) ]
-            emp
-            (λ _. emp)
-            unit_type
-    to_settle it loan address =
-        by_contract _
-          (callee contracts.alloc-lent-settle-contract (record {}) it (tt, tt))
-          (scalars [ a_usize loan, a_usize address ]) refl (⊑_static, passed_on B t _ suits, calls_down B 1)
-          (and_scalar G _ (a_usize loan) (and_scalar G _ (a_usize address) itself) ⨾ with_plain λ _. asking_fallibly refl B.wanted tt)
-          λ _ _. forget
-
-    pub to_repay :
-        IsCalled contracts.alloc-lent-repay-contract
-        → (address : ℕ)
-        → Calls contracts.alloc-lent-repay-contract
-            (record {})
-            [ (usize_type, a_usize address) ]
-            emp
-            (λ _. emp)
-            unit_type
-    to_repay it address =
-        by_contract _
-          (callee contracts.alloc-lent-repay-contract (record {}) it (tt, tt))
-          (scalars [ a_usize address ]) refl (⊑_static, passed_on B t _ suits, calls_down B 1)
-          (and_scalar G _ (a_usize address) itself ⨾ with_plain λ _. asking_fallibly refl B.wanted tt)
-          λ _ _. forget
-
-    pub to_note_resize :
-        IsCalled contracts.alloc-lent-note_resize-contract
-        → (address room new_size : ℕ)
-        → Calls contracts.alloc-lent-note_resize-contract
-            (record {})
-            [ (usize_type, a_usize address), (usize_type, a_usize room),
-              (usize_type, a_usize new_size) ]
-            emp
-            (λ _. emp)
-            unit_type
-    to_note_resize it address room new_size =
-        by_contract _
-          (callee contracts.alloc-lent-note_resize-contract (record {}) it (tt, tt))
-          (scalars [ a_usize address, a_usize room, a_usize new_size ]) refl
-          (⊑_static, passed_on B t _ suits, calls_down B 1)
-          (and_scalar G _ (a_usize address)
-              (and_scalar G _ (a_usize room) (and_scalar G _ (a_usize new_size) itself))
-            ⨾ with_plain λ _. asking_fallibly refl B.wanted tt)
           λ _ _. forget
 
     pub to_is_worth_moving :

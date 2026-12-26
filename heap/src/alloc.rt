@@ -7,7 +7,6 @@
 mod extending;
 mod growing;
 mod kept;
-mod lent;
 
 pub use kept::{has as has_kept, release as release_kept};
 
@@ -121,21 +120,6 @@ impl Heaps {
         self.map(size, align, 0)
     }
 
-    /// For a block that moves. One that outgrows the heap's sizes is likely to grow on.
-    #[inline]
-    fn allocate_roomy(&self, size: usize, align: usize, old_size: usize) -> *mut u8
-        requires { specs.IsAlignment align }
-        ensures* { specs.alloc.backed result size align }
-    {
-        if outgrows(old_size, size) {
-            let block = kept::take_roomy(size, align);
-            if unsafe { addr(block) } != 0 {
-                return block;
-            }
-        }
-        self.allocate(size, align)
-    }
-
     fn allocate_zeroed(&self, size: usize, align: usize) -> *mut u8
         requires { specs.IsAlignment align }
         ensures* { specs.alloc.zeroed result size align }
@@ -202,7 +186,7 @@ impl Heaps {
         requires* { specs.growing.in_heaps prefix align block size }
         ensures* { specs.growing.grown (specs.growing.in_heaps prefix align) block size result new_size }
     {
-        let new = self.allocate_roomy(new_size, align, size);
+        let new = self.allocate(new_size, align);
         if unsafe { addr(new) } == 0 {
             return new;
         }
@@ -232,13 +216,6 @@ impl Heaps {
         crate::trim();
         map_aligned(size, align, extra)
     }
-}
-
-#[inline]
-fn outgrows(old_size: usize, size: usize) -> bool
-    ensures { result ≡ true → specs.alloc.max_block < size }
-{
-    old_size < size && size > MAX_BLOCK
 }
 
 /// The host can't merge mappings that differ in this, and limits their number. So only larger ones decline.
@@ -320,13 +297,6 @@ fn is_small(size: usize, align: usize) -> bool
     ensures { (result ≡ true) ↔ specs.alloc.IsSmall size align }
 {
     size <= MAX_BLOCK && align <= MAX_ALIGN
-}
-
-/// Clearing such a block takes long enough to look for one that is still zeros.
-fn is_medium(size: usize, align: usize) -> bool
-    ensures { result ≡ true → 0 < size × specs.alloc.IsSmall size align }
-{
-    MAX_SMALL < size && size <= MAX_BLOCK && align <= MAX_ALIGN
 }
 
 struct Heaps {

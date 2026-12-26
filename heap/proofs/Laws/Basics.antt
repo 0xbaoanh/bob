@@ -439,12 +439,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
       named_split _ _ _ _ _
         λ j _. apart (some (whole, nil)) (eqb j n) (leb (suc n) j) (leb n j) grind grind
 
-  pub first_cells : (γ n : ℕ)
-      → mean (cells_from γ 0) ⊢ mean (below n λ k. cell γ k whole nil) ∗ mean (cells_from γ n)
-  first_cells γ zero = add_emp
-  first_cells γ (suc n) =
-      first_cells γ n ⨾ mono itself (next_cell γ n) ⨾ rotate _ _ _ ⨾ assoc' _ _ _
-
   pub new_cells : (G : Assertion) → Update (world G) emp (exists λ γ. mean (cells_from γ 0))
   unfolding variable
   new_cells G =

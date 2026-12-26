@@ -6,7 +6,6 @@ mod Leases {𝓁} where
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Unsafe.Memory use bytes_at
 from Rattle.core.specs.Unsafe.Span use IsSpan
-from Rattle.core.specs.Unsafe.Zeroed use zeros_at
 from Rattle.pool.specs.Basics use if_null
 from Rattle.pool.specs.Layout use IsInside, Page, block_at
 from Rattle.pool.specs.Pages use known, may_free, permit, whole_block
@@ -48,9 +47,6 @@ mod _ ⦃D : Declarations⦄ where
 
   abbrev pub newly_leased : Pointer → (size align : ℕ) → Formula
   newly_leased p size align = fgiven (IsSpan p size align) (leased p size align)
-
-  abbrev pub newly_zeroed : Pointer → (size align : ℕ) → Formula
-  newly_zeroed p size align = fgiven (IsSpan p size align) (zeros_at p size ⋆ may_free p size align)
 
   abbrev pub block_for : Pointer → (size : ℕ) → Formula
   block_for p size =

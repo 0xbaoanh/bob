@@ -4,14 +4,12 @@
 -- A whole block, to and from the part that is handed out and the lease on the rest.
 mod Lease {𝓁} where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.core.specs.Lemmas.Unsafe.Zeroed {𝓁} use zero_bytes, zeros_raw, zeros_split
 from Rattle.pool.crate.proofs.Laws.Fields {𝓁} use at_its_start, word_bounds
 from Rattle.pool.crate.proofs.Laws.Shapes {𝓁} use segment_variants, some_depth
 from Rattle.pool.crate.proofs.Laws.Shares {𝓁} use backs_segment
 from Rattle.pool.crate.proofs.Page.Laws {𝓁} use block_out, permit_block
 from Rattle.pool.specs.Basics use below, word
-from Rattle.pool.specs.Layout use
-    IsBlock, IsInside, IsSegment, Page, Segment, block_at, block_offset, inside
+from Rattle.pool.specs.Layout use IsInside, IsSegment, Page, Segment, block_at, block_offset, inside
 from Rattle.pool.specs.Leases {𝓁} use lease, lease_definition, leased
 from Rattle.pool.specs.Pages use
     Lease, backs, delayed_block, freed_block, known, may_free, permit, shared_back, whole_block,
@@ -233,24 +231,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
       have [ "bytes" ] [ "front", "bytes", "back" ] (cut P i offset p size align it)
       exact [ "bytes", "known", "permit", "front", "back" ]
           (mono itself (lease_in P i offset p size align it))
-
-    pub zeros_leased : (P : Page) (i : ℕ) (p : Pointer) (size align : ℕ)
-        → p ≡ block_at P i
-        → IsBlock P i
-        → size ≤ P.block_size
-        → 0 < align
-        → mean (known P) ∗ mean (permit P i) ∗ zero_bytes p P.block_size
-          ⊢ zero_bytes p size ∗ mean (may_free p size align)
-    zeros_leased P i p size align is it fits positive = by do
-      let both : P.block_size ≡ size + (P.block_size - (0 + size)) = omega
-      from [ "known", "permit", "zeros" ]
-      have [ "zeros" ] [ "zeros", "back" ] (
-          along (zero_bytes p) both ⨾ zeros_split p size _ ⨾ mono itself (zeros_raw _ _))
-      have [] [ "front" ] (no_bytes (block_at P i))
-      exact [ "zeros", "known", "permit", "front", "back" ] (
-          mono itself (
-            lease_in P i 0 p size align
-              (subst (IsInside P i 0) (sym is) (at_its_start P i it), omega, positive, λ _. refl)))
 
     pub leased_block : (p : Pointer) (size align : ℕ)
         → mean (leased p size align)

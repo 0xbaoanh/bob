@@ -8,7 +8,6 @@ from Prim.Native.Nat use ◌-◌, ◌<◌
 use Rattle.pool.crate.goals {𝓁} as goals
 from Rattle.pool.crate.proofs.Calling.Bodies {𝓁} use call, declares, leave
 from Rattle.pool.crate.proofs.Calling.Calls {𝓁} use to_queue_remove
-from Rattle.pool.crate.proofs.Calling.Tally {𝓁} use to_lent_count_unfilled
 from Rattle.pool.crate.proofs.Calling.Waiting {𝓁} use in_local_take_unfilled
 from Rattle.pool.crate.proofs.Laws.Basics {𝓁} use cond_in
 from Rattle.pool.crate.proofs.Laws.Links {𝓁} use reach

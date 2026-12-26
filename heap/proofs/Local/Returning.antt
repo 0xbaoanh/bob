@@ -19,7 +19,7 @@ from Rattle.pool.crate.proofs.Calling.Pages {𝓁} use to_page_owner
 from Rattle.pool.crate.proofs.Calling.Recent {𝓁} use
     in_local_free_kept, in_local_free_recent, in_local_free_slowly, to_local_free_kept,
     to_local_free_quickly, to_local_free_slowly, to_recent_push, to_recent_take
-from Rattle.pool.crate.proofs.Calling.Run {𝓁} use to_run_end, to_run_free_other, to_run_join
+from Rattle.pool.crate.proofs.Calling.Run {𝓁} use to_run_free_other
 from Rattle.pool.crate.proofs.Laws.Basics {𝓁} use cond_out
 from Rattle.pool.crate.proofs.Laws.Fields {𝓁} use at_its_start, masked_within
 from Rattle.pool.crate.proofs.Local.Parts {𝓁} use known_words

@@ -18,7 +18,6 @@ pub mod Zeros
 pub mod Pages
 pub mod Remote
 pub mod Word
-pub mod Lent
 pub mod Tally
 pub mod Run
 pub mod Finding

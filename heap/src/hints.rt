@@ -62,48 +62,6 @@ pub fn home(address: usize) -> usize
     (number % SLOTS + number / SLOTS % SLOTS * STRIDE) % SLOTS
 }
 
-pub fn room_in(bin: usize, is_whole: bool, was_full: bool) -> usize
-    requires { bin < 97 }
-    ensures { result < specs.slots.kinds }
-{
-    if bin < FIRST_LARGER {
-        return bin;
-    }
-    let larger = bin - FIRST_LARGER;
-    match (is_whole, was_full) {
-        (false, false) => bin,
-        (true, false) => WHOLE + larger,
-        (false, true) => DRAINED + larger,
-        (true, true) => WHOLE_DRAINED + larger,
-    }
-}
-
-/// Whether a page with this mark serves a search for that kind. A free doesn't know if its page was full.
-pub fn serves(mark: usize, kind: usize) -> bool {
-    if kind >= WHOLE_DRAINED {
-        mark == kind || mark == WHOLE + (kind - WHOLE_DRAINED)
-    } else if kind >= DRAINED {
-        mark == kind || mark == FIRST_LARGER + (kind - DRAINED)
-    } else {
-        mark == kind
-    }
-}
-
-pub fn free_in(page_count: usize) -> usize
-    ensures { result < specs.slots.kinds }
-{
-    if page_count == MAX_PAGES {
-        FREE_SMALL
-    } else {
-        FREE_MEDIUM
-    }
-}
-
-/// Whether over a sixteenth of a page's blocks are free.
-pub fn is_worth_marking(out: usize, reserved: usize) -> bool {
-    out < reserved - reserved / 16
-}
-
 /// If not, no stack has to be read.
 #[inline]
 pub fn is_any_filled() -> bool {
@@ -231,29 +189,4 @@ pub fn next_start() -> usize {
 /// The start of a search that comes to this stack last.
 pub fn start_after(at: usize) -> usize {
     at / PER_WORD + 1
-}
-
-/// A set of kinds takes six words. This adds one, if it belongs in this word.
-pub fn with_kind(kinds: usize, word: usize, kind: usize) -> usize {
-    if kind / PER_WORD == word {
-        kinds | 1 << (kind % PER_WORD)
-    } else {
-        kinds
-    }
-}
-
-pub fn mark_all(kinds: usize, word: usize, at: usize)
-    requires { (word < 6) × (at < 4096) }
-{
-    let mut left = kinds;
-    for _ in 0..PER_WORD {
-        if left == 0 {
-            break;
-        }
-        let kind = word * PER_WORD + left.trailing_zeros() as usize;
-        if kind < KINDS {
-            mark(kind, at, true);
-        }
-        left &= left - 1;
-    }
 }

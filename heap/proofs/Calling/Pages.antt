@@ -96,21 +96,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           (bool_type, Value.bool was_free) ]
         (specs.lent lent ⋆ specs.backs s ⋆ specs.held s j specs.unused) λ _. specs.lent lent
 
-  abbrev pub local_give_back : (h : specs.Local) (most : ℕ) → Spec
-  local_give_back h most =
-      giving nothing_much
-        [ (raw_pointer_type, ptr (specs.local_at h)), (usize_type, a_usize most) ]
-        (specs.ready h) λ _. specs.ready h
-
-  abbrev pub local_search_left : (h : specs.Local) (size : ℕ) (bin : ℕ) (is_first : Bool) → Spec
-  local_search_left h size bin is_first =
-      giving a_pointer
-        [ (raw_pointer_type, ptr (specs.local_at h)),
-          (usize_type, a_usize bin),
-          (bool_type, Value.bool is_first) ]
-        (specs.state h specs.running)
-        λ result. specs.state h specs.running ⋆ specs.maybe_block result size
-
   mod _ {uses : List Use} {B : Budget} {τ : Token} {t : Thread} (here : Here uses B t) where
     pub to_page_owner :
         Lists uses (calls_function contracts.page-owner-contract)
@@ -229,37 +214,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                 (and_scalar here.basics _ (Value.bool was_free) itself))))
                 λ _. Written.asking_fallibly refl B.wanted ⦃free = here.allocates⦄ h1)
           (any_out here.basics nothing_much)
-
-    pub to_local_give_back :
-        Lists uses (calls_function contracts.local-give_back-contract)
-        → (h : specs.Local) (most : ℕ)
-        → Call B τ t (callee contracts.local-give_back-contract) (local_give_back h most)
-    to_local_give_back listed h most =
-        calling here contracts.local-give_back-contract (record {}) listed
-          (passing_ghost (record { h = h }) (local_give_back h most))
-          (tt, refl) refl (one_down here)
-          (before refl
-            ⨾ only_starred (and_scalar here.basics _ (ptr (specs.local_at h))
-                (and_scalar here.basics _ (a_usize most) itself))
-                λ _. asking_fallibly refl B.wanted ⦃free = here.allocates⦄ tt)
-          (any_out here.basics nothing_much)
-
-    pub to_local_search_left :
-        Lists uses (calls_function private_contracts.local-finding-search_left-contract)
-        → (h : specs.Local) (size : ℕ) (bin : ℕ) (is_first : Bool)
-        → specs.IsBinFor size bin
-        → Call B τ t (callee private_contracts.local-finding-search_left-contract)
-            (local_search_left h size bin is_first)
-    to_local_search_left listed h size bin is_first h1 =
-        calling here private_contracts.local-finding-search_left-contract (record {}) listed
-          (passing_ghost (record { h = h; size = size }) (local_search_left h size bin is_first))
-          (tt, refl) refl (one_down here)
-          (before refl
-            ⨾ only_starred (and_scalar here.basics _ (ptr (specs.local_at h))
-                (and_scalar here.basics _ (a_usize bin) (and_scalar here.basics _
-                (Value.bool is_first) itself)))
-                λ _. Written.asking_fallibly refl B.wanted ⦃free = here.allocates⦄ h1)
-          (any_out here.basics a_pointer)
 
   pub in_page_owner :
       ((B : Budget) (t : Thread) (here : Here goals.page-owner-uses B t) (τ : Token)
@@ -442,50 +396,3 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
               (any_in G nothing_much)
               (body B t here τ s j lent was_free asked.1.0)
 
-  pub in_local_give_back :
-      ((B : Budget) (t : Thread) (here : Here goals.local-give_back-uses B t) (τ : Token)
-          (h : specs.Local) (most : ℕ)
-        → Body here τ src.local-give_back (local_give_back h most))
-      → goals.local-give_back
-  in_local_give_back body G B x uses _ _ =
-      starting_plain src.local-give_back contracts.local-give_back-contract B x refl
-        λ allocates g τ t _ suits typed. do
-          let h = (ghost_of g.0).h
-          let most = nth_number g.0.models 1
-          have [ "pre" ] [ "arguments", "requires", "fact1", "pre" ] itself
-          are ←
-              learn [ "arguments" ]
-                (arguments_read G [ a_pointer, a_size ] g.0.models g.0.values typed)
-          fact1 ← learn [ "fact1" ] itself
-          let here = entered goals.local-give_back-uses G uses allocates suits
-          by_body here τ src.local-give_back (local_give_back h most) refl refl typed
-              (are ∙ λ along_it. [ ptr (fact1 along_it), a_usize most ]) itself
-              (any_in G nothing_much)
-              (body B t here τ h most)
-
-  pub in_local_search_left :
-      ((B : Budget) (t : Thread) (here : Here goals.local-finding-search_left-uses B t) (τ : Token)
-          (h : specs.Local) (size : ℕ) (bin : ℕ) (is_first : Bool)
-        → specs.IsBinFor size bin
-        → Body here τ src.local-finding-search_left (local_search_left h size bin is_first))
-      → goals.local-finding-search_left
-  in_local_search_left body G B x uses _ _ =
-      starting_plain src.local-finding-search_left
-          private_contracts.local-finding-search_left-contract B x refl
-        λ allocates g τ t _ suits typed. do
-          let h = (ghost_of g.0).h
-          let size = (ghost_of g.0).size
-          let bin = nth_number g.0.models 1
-          let is_first = nth_flag g.0.values 2
-          have [ "pre" ] [ "arguments", "requires", "fact1", "pre" ] itself
-          are ←
-              learn [ "arguments" ]
-                (arguments_read G [ a_pointer, a_size, a_flag ] g.0.models g.0.values typed)
-          asked ← learn [ "requires" ] (asked_possible _)
-          fact1 ← learn [ "fact1" ] itself
-          let here = entered goals.local-finding-search_left-uses G uses allocates suits
-          by_body here τ src.local-finding-search_left
-              (local_search_left h size bin is_first) refl refl typed
-              (are ∙ λ along_it. [ ptr (fact1 along_it), a_usize bin, Value.bool is_first ]) itself
-              (any_in G a_pointer)
-              (body B t here τ h size bin is_first asked.1.0)

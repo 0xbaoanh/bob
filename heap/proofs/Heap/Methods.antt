@@ -24,10 +24,8 @@ from Rattle.pool.crate.proofs.Calling.Left {𝓁} use
 from Rattle.pool.crate.proofs.Calling.LocalCalls {𝓁} use
     to_local_allocate, to_local_deallocate, to_local_deallocate_remote, to_local_end, to_local_new,
     to_local_trim
-from Rattle.pool.crate.proofs.Calling.Pages {𝓁} use to_local_give_back
 from Rattle.pool.crate.proofs.Calling.Spares {𝓁} use to_shared_spares
 from Rattle.pool.crate.proofs.Calling.Vacant {𝓁} use to_vacant_clear
-from Rattle.pool.crate.proofs.Calling.Zeros {𝓁} use to_local_allocate_zeros, to_local_cleared
 from Rattle.pool.crate.proofs.Heap.Calls {𝓁} use
     to_allocate_first, to_end_with_thread, to_replace_heap
 from Rattle.pool.crate.proofs.Heap.Cell {𝓁} use
@@ -159,60 +157,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           start ←
               call_inside here
                 (to_local_allocate (inside here) refl z.0 size align asked.1.0.0
-                  asked.1.0.1)
-                [ "heap" ] "heap" refl itself
-          have [ "heap" ] [ "heap", "block" ] itself
-          update [ "open", "cell", "heap", "alive", "thread" ] [ "alive", "thread" ]
-              (done t τ l is_free σ p (local_back p z))
-          past_copies refl
-          returning refl
-          leaving [ "block" ] refl (starred_result G _ _ _ (ptr start) (λ _. tt) itself)
-
-  pub allocate_zeros-by_hand : goals.allocate_zeros
-  allocate_zeros-by_hand G B x uses met _ =
-      implementing_listed src.allocate_zeros [] private.allocate_zeros-contract none B x
-        (known_by G B.callees goals.allocate_zeros-uses uses) refl refl
-        λ allocates g τ t _ suits. do
-          let here = entered {B = B} {t = t} goals.allocate_zeros-uses G uses allocates suits
-          let size = nth_number g.0.models 0
-          let align = nth_number g.0.models 1
-          have [ "pre" ] [ "sizes", "requires", "_" ] itself
-          asked ← learn [ "requires" ] (asked_possible _)
-          _ ← naming_size _ _ G 0 "sizes" refl
-          _ ← naming_size _ _ G 1 "sizes" refl
-          let instance globals = G.runtime.globals
-          let is_heap = without_parameters types.Current-head heap_definition (defines here _ _ refl)
-          let is_free = is_free_here B t (λ _. free_if_alive _ (fact_of met.0.satisfied)) suits
-          l ←
-              finding_thread_local t
-                (use_among G B.callees goals.allocate_zeros-uses uses (a_thread_local _ src.HEAP HEAP) refl)
-                (heap_in is_heap null) "cell" refl
-          update [ "cell", "alive", "thread" ] [ "cell" ]
-              (open_cell is_heap (declares here _ _ refl) (declares here _ _ refl) t τ l is_free)
-          (σ, is_place) ← obtain "cell" itself
-          have [ "cell" ] [ "open", "cell", "alive", "thread" ] itself
-          p ← obtain "cell" itself
-          have [ "cell" ] [ "cell", "heap" ] itself
-          addressing refl is_place
-          past_copies refl
-          loading _ _ "cell" refl itself
-          past_copies refl
-          assigning refl
-          assigning refl
-          not_null ← branching refl λ _. do
-            update [ "open", "cell", "heap", "alive", "thread" ] [ "alive", "thread" ]
-                (done t τ l is_free σ p itself)
-            start ←
-                call (to_allocate_first here refl met size align asked.1.0) [] "block" refl itself
-            zeros ← call (to_local_cleared here refl start size align) [ "block" ] "block" refl itself
-            past_copies refl
-            returning refl
-            leaving [ "block" ] refl (starred_result G _ _ _ (ptr zeros) (λ _. tt) itself)
-          z ← obtain "heap" (local_out p grind)
-          rewriting 3 refl (ap ptr z.1)
-          start ←
-              call_inside here
-                (to_local_allocate_zeros (inside here) refl z.0 size align asked.1.0.0
                   asked.1.0.1)
                 [ "heap" ] "heap" refl itself
           have [ "heap" ] [ "heap", "block" ] itself

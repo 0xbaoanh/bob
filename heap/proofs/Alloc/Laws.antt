@@ -8,8 +8,7 @@ from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.core.specs as memory
 from Rattle.core.specs.Lemmas.Unsafe.Zeroed {𝓁} use zero_bytes, zeros_raw, zeros_split
 from Rattle.core.specs.Unsafe.Span use IsSpan, at_address, between
-from Rattle.core.specs.Unsafe.Zeroed {𝓁} use zeros_at
-from Rattle.pool.specs.Alloc use IsMappedIn, IsSmall, backed, backing, header_for, mapping, zeroed
+from Rattle.pool.specs.Alloc use IsMappedIn, IsSmall, backed, backing, header_for, mapping
 from Rattle.pool.specs.Pages use may_free as lease
 from RattleAssertions.Assertion {𝓁} use Assertion, Resources, emp, ◌∗◌, ◌⊢◌
 from RattleAssertions.Quantifiers use truth
@@ -169,19 +168,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
       let no_address : p.address ≡ 0 = grind only e in
       give no_address ⨾ on_left _
   small_backed p size align positive not_empty is_small false _ = for_each λ span.
-      mono itself (leased_block p size align positive not_empty is_small span) ⨾ on_right _
-
-  pub small_zeroed : (p : Pointer) (size align : ℕ)
-      → 0 < align
-      → 0 < size
-      → IsSmall size align
-      → (is_null : Bool) → eqb p.address 0 ≡ is_null
-      → mean (cond is_null ftrue (fgiven (IsSpan p size align) (zeros_at p size ⋆ lease p size align)))
-        ⊢ mean (zeroed p size align)
-  small_zeroed p _ _ _ _ _ true e =
-      let no_address : p.address ≡ 0 = grind only e in
-      give no_address ⨾ on_left _
-  small_zeroed p size align positive not_empty is_small false _ = for_each λ span.
       mono itself (leased_block p size align positive not_empty is_small span) ⨾ on_right _
 
   pub backing_leased : (p : Pointer) (size align : ℕ)

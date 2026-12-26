@@ -17,7 +17,6 @@
 
 mod ending;
 mod finding;
-pub mod zeros;
 
 use crate::abandoned;
 use crate::lent::{self, Lent};
@@ -726,18 +725,5 @@ pub unsafe fn trim(local: *mut Local)
         free_empty_pages(local, false);
         abandoned::reclaim_all();
         vacant::clear(shared::spares());
-    }
-}
-
-/// Before a large block is mapped.
-pub unsafe fn give_back(local: *mut Local, most: usize)
-    ghost h: { specs.Local }
-    requires* { specs.fact (local ≡ specs.local_at h) }
-    requires* { specs.ready h }
-    ensures* { specs.ready h }
-{
-    unsafe {
-        run::end(&raw mut (*local).run);
-        lent::hand_back(&raw mut (*local).lent, most);
     }
 }

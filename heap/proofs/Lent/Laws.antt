@@ -5,15 +5,13 @@
 mod Laws {𝓁} where
 from Prim.Native.Nat use ℕ, ◌<◌
 from Prim.Native.String use String
-from Rattle.pool.crate.proofs.Laws.Basics {𝓁} use below_lend, below_mono, cond_in
+from Rattle.pool.crate.proofs.Laws.Basics {𝓁} use below_mono
 from Rattle.pool.crate.proofs.Page.Laws {𝓁} use null
 from Rattle.pool.crate.proofs.Recent.Laws {𝓁} use elements, rooms
 use Rattle.pool.mir
 from Rattle.pool.specs.Basics use has_pointer, has_size, room_for
-from Rattle.pool.specs.Lent use
-    LentType, Place, RunType, any_size, blank_at, blanks, header_at, lent, maybe_blank, run,
-    sizes_at, some_blank, waiting
-from Rattle.pool.specs.Queue {𝓁} use IsFirst, queue, unlinked
+from Rattle.pool.specs.Lent use LentType, RunType, any_size, blanks, lent, run, sizes_at, waiting
+from Rattle.pool.specs.Queue {𝓁} use queue
 use Rattle.pool.types {𝓁} as types
 from RattleAssertions.Assertion {𝓁} use Assertion, Resources, ◌-∗◌, ◌∗◌, ◌⊢◌
 from RattleAssertions.Quantifiers use exists, given
@@ -21,7 +19,7 @@ from RattleAssertions.Shares use whole
 from RattleLanguage.Options use repeat
 from RattleLanguage.Types use Concrete, array_of, no_args
 from RattleLanguage.Value use Pointer, Value, aggregate, ptr, to_values
-from RattleOwnership.Formula {𝓁} use fpoints, ftrue
+from RattleOwnership.Formula {𝓁} use fpoints
 from RattleOwnership.Meaning {𝓁} use mean
 from RattleOwnership.Place {𝓁} use points, remainder, room
 from RattleOwnership.Setting {𝓁} use
@@ -33,12 +31,11 @@ from RattleSep.Places.Laws {𝓁} use points_place, points_room
 from RattleSep.Places.Typing use array_variants, declared_variants, the_variant
 from RattleSep.Statements.Pointers {𝓁} use copies, repeated
 from RattleSep.Statements.Scalars use usize_type
-from RattleSpecs.Proofs.SepAssertion {𝓁} use alone, applied, assuming, first, itself, mono, ◌⨾◌
+from RattleSpecs.Proofs.SepAssertion {𝓁} use alone, first, itself, mono, ◌⨾◌
 from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each, give
 from RattleSpecs.Proofs.SepScript {𝓁} use by, exact, from, have, ◌>>=◌, ◌>>◌
-from native.Bool use eqb
 from std.Bool use false
-from std.List use List, [], map, ◌∷◌
+from std.List use List, [], ◌∷◌
 from std.Option use some
 from std.Path use refl, ◌≡◌
 
@@ -68,22 +65,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
   sizes_variant : IsVariant Sizes false 0 (repeat 8 usize_type)
   sizes_variant = the_variant (array_variants usize_type 8) 0 refl
 
-  pub lending_size : (p : Pointer) (k : ℕ)
-      → k < 8
-      → mean (sizes_at p)
-        ⊢ mean (any_size (size_at p k)) ∗ (mean (any_size (size_at p k)) -∗ mean (sizes_at p))
-  lending_size p k small = by do
-    from [ "sizes", "rest" ]
-    have [ "sizes" ] [ "size", "sizes" ] (below_lend 8 k (λ j. any_size (size_at p j)) small)
-    exact [ "size", "sizes", "rest" ] (
-        mono itself (
-          assuming _ _ _ (
-            by do
-              from [ "others", "size" ]
-              have [ "others" ] [ "sizes", "rest" ] itself
-              have [ "sizes", "size" ] [ "sizes" ] (applied _)
-              exact [ "sizes", "rest" ] itself)))
-
   sizes_begin : (p : Pointer)
       → points Sizes whole p (repeated usize_type 8 (a_usize 0)) ⊢ mean (sizes_at p)
   sizes_begin p =
@@ -112,21 +93,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
 
   blanks_room : (head : Pointer) (count : ℕ) → mean (blanks head count) ⊢ room raw_pointer_type head
   blanks_room head count = for_each λ _. first _ ⨾ first _ ⨾ for_each λ _. points_room _ _ _
-
-  pub first_blank : {count : ℕ} (all : List (Place count)) (p : Pointer)
-      → IsFirst p (map header_at all)
-      → ¬ (p.address ≡ 0)
-      → (z : Place count) × (rest : List (Place count)) × (all ≡ z ∷ rest) × (p ≡ header_at z)
-  first_blank [] p is_null h = absurd (h is_null)
-  first_blank (z ∷ rest) p is _ = (z, rest, refl, is)
-
-  pub one_blank : (count : ℕ) (z : Place count)
-      → ¬ ((header_at z).address ≡ 0)
-      → mean (unlinked (header_at z)) ∗ mean (blank_at z) ⊢ mean (maybe_blank (header_at z) count)
-  one_blank count z h =
-      choosing _ (z, refl) itself
-      ⨾ cond_in {b = eqb (header_at z).address 0} false ftrue (some_blank (header_at z) count)
-          (grind only h)
 
   -- ---- All the parts
 

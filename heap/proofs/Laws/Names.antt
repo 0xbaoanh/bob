@@ -5,8 +5,6 @@
 mod Names {𝓁} where
 from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.pool.crate.proofs.Laws.Basics {𝓁} use bytes_overlap
-from Rattle.pool.crate.proofs.Laws.Shares {𝓁} use same_page
-from Rattle.pool.specs.Basics use token
 from Rattle.pool.specs.Layout use Page, PageType, field, page_at, page_model
 from Rattle.pool.specs.Pages use name_of, named
 from RattleAssertions.Assertion {𝓁} use Assertion, Resources, emp, ◌∗◌
@@ -30,18 +28,15 @@ from RattleOwnership.Values use
 from RattleSep.Derived {𝓁} use acquire
 from RattleSep.Ghost {𝓁} use slots_close, slots_trade
 from RattleSep.Places.Laws {𝓁} use room_raw
-from RattleSep.Script {𝓁} use learn₁, refute, resuming, using_layer
+from RattleSep.Script {𝓁} use learn₁, refute, using_layer
 from RattleSpecs.Proofs.SepAssertion {𝓁} use alone, along, first, itself, mono, ◌⨾◌
 from RattleSpecs.Proofs.SepDerived {𝓁} use on_left
 from RattleSpecs.Proofs.SepObtaining use obtain
 from RattleSpecs.Proofs.SepQuantifiers use for_each, give
 from RattleSpecs.Proofs.SepScript {𝓁} use begin, by, entailed, finish, have, update, ◌>>=◌, ◌>>◌
 from RattleSpecs.Proofs.Updates {𝓁} use ◌▸◌
-from RattleTypes.Lifetime use ⊑_refl
 from RattleTypes.Rules.Borrows {𝓁} use fracture, lend
-from RattleTypes.Rules.Inclusion {𝓁} use extend
 from RattleTypes.Rules.Loans {𝓁} use loan_open
-from RattleTypes.World {𝓁} use on_borrows
 from native.Bool use eqb
 from native.Decide use ℕ_discrete
 from std.Bool use Bool, cond, false, true
@@ -124,26 +119,3 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                       (omega same_field) (omega (a_byte, same_field)))
           ])
 
-    pub one_page : (m n : ℕ)
-        → mean (named P) ∗ mean (named Q) ∗ alive (token P.life m) ∗ alive (token Q.life n)
-          ⇛ given (P ≡ Q) (alive (token P.life m) ∗ alive (token Q.life n))
-    unfolding RattleOwnership.Stored.Setting.fractured RattleOwnership.Shift.as_read
-    one_page m n = on_borrows emp (
-        by do
-          begin [ "a", "b", "σ", "τ" ]
-          α ← obtain "a" itself
-          β ← obtain "b" itself
-          have [ "a" ] [ "in a", "a" ] itself
-          have [ "b" ] [ "in b", "b" ] itself
-          update [ "in a", "σ" ] [ "σ" ] (extend α (token P.life m) ⊑_refl)
-          update [ "in b", "τ" ] [ "τ" ] (extend β (token Q.life n) ⊑_refl)
-          σ ← obtain "σ" itself
-          τ ← obtain "τ" itself
-          have [ "σ" ] [ "σ", "σ back" ] itself
-          have [ "τ" ] [ "τ", "τ back" ] itself
-          update [ "a", "b", "σ", "τ" ] [ "both" ] (one_loan α β σ.0 τ.0 σ.1 τ.1)
-          same ← obtain "both" itself
-          have [ "both" ] [ "σ", "τ" ] itself
-          update [ "σ back", "σ" ] [ "σ" ] (resuming _)
-          update [ "τ back", "τ" ] [ "τ" ] (resuming _)
-          finish [ "σ", "τ" ] (give (same_page P Q same)))

@@ -13,13 +13,11 @@ from Rattle.pool.crate.proofs.Calling.Calls {𝓁} use
     to_segment_return_page, to_segment_unmap
 from Rattle.pool.crate.proofs.Calling.Left {𝓁} use
     to_abandoned_reclaim_known, to_lending_hand_back_blank
-from Rattle.pool.crate.proofs.Calling.Lent {𝓁} use to_lent_keep, to_lent_keep_medium
 from Rattle.pool.crate.proofs.Calling.LocalCalls {𝓁} use to_local_queue_of
 from Rattle.pool.crate.proofs.Calling.LocalEntries {𝓁} use in_local_free_page
 from Rattle.pool.crate.proofs.Calling.Meeting {𝓁} use meet, meeting
 from Rattle.pool.crate.proofs.Calling.Pages {𝓁} use
     in_local_free_lent, to_local_free_lent, to_page_clear
-from Rattle.pool.crate.proofs.Calling.Tally {𝓁} use to_lent_count_unfilled
 from Rattle.pool.crate.proofs.Laws.Basics {𝓁} use cond_out
 from Rattle.pool.crate.proofs.Laws.Fields {𝓁} use masked_page, page_index
 from Rattle.pool.crate.proofs.Laws.Lists {𝓁} use map_append
@@ -36,7 +34,7 @@ from Rattle.pool.crate.proofs.Local.Valid {𝓁} use not_all_used, test_of_fits
 from Rattle.pool.crate.proofs.Page.Laws {𝓁} use blocks_page
 from Rattle.pool.crate.proofs.Segment.Statuses {𝓁} use status_here
 from Rattle.pool.crate.proofs.Shared {𝓁} use all_ones
-from Rattle.pool.specs.Layout use IsShape, Segment, header_of, page_at, page_header
+from Rattle.pool.specs.Layout use Segment, header_of, page_at, page_header
 use Rattle.pool.specs.Lent as Lent
 from Rattle.pool.specs.Pages use backs, blank, blocks, may_own
 from Rattle.pool.specs.Queue {𝓁} use queue, unlinked
@@ -66,15 +64,7 @@ from RattleSpecs.Proofs.SepScript {𝓁} use by, exact, from, have, update, ◌>
 from native.Bool use eqb
 from std.Bool use Bool, false
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr
 from std.Path use ap, refl, sym, ◌≡◌
-
-count_by_shift : {shift size count : ℕ}
-    → IsShape shift size count
-    → (shift ≡ 16 → count ≡ 32) × (shift ≡ 19 → count ≡ 4)
-count_by_shift (inl h) = (λ _. h.2, λ e. absurd (omega h.0))
-count_by_shift (inr (inl h)) = (λ e. absurd (omega h.0), λ _. h.2)
-count_by_shift (inr (inr h)) = (λ e. absurd (omega h.0), λ e. absurd (omega h.0))
 
 mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
   -- The segment leaves its queue.

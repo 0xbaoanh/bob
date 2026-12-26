@@ -10,15 +10,14 @@ use Rattle.pool.crate.goals {𝓁} as goals
 from Rattle.pool.crate.proofs.Calling.Bodies {𝓁} use leave
 from Rattle.pool.crate.proofs.Calling.Entries {𝓁} use
     in_page_block_of, in_page_extend, in_page_free_local, in_page_pop
-from Rattle.pool.crate.proofs.Calling.Zeros {𝓁} use in_page_cut_zeros
 from Rattle.pool.crate.proofs.Laws.Division {𝓁} use usize_quotient, usize_remainder
 from Rattle.pool.crate.proofs.Laws.Spans {𝓁} use block_span
 from Rattle.pool.crate.proofs.Page.Laws {𝓁} use
-    at_next, block_out, count_in_space, counts_block, cut_none, cut_one, cut_run, cut_unused,
-    first_offset, last_of_run, list_pop, list_push, lists_in, lists_out, null, page_in_space,
-    permit_block, popped_block, popped_none, reserved_fits, run_of, unlink, within_reserved
-from Rattle.pool.specs.Basics use has_pointer, unused_bytes
-from Rattle.pool.specs.Layout use IsBlock, block_at, block_offset, field, page_end, room_in
+    at_next, block_out, count_in_space, counts_block, cut_run, first_offset, last_of_run, list_pop,
+    list_push, lists_in, lists_out, page_in_space, permit_block, popped_block, popped_none,
+    reserved_fits, run_of, unlink, within_reserved
+from Rattle.pool.specs.Basics use has_pointer
+from Rattle.pool.specs.Layout use block_at, block_offset, field, page_end, room_in
 from Rattle.pool.specs.Pages use free_list, permit
 from RattleAssertions.Assertion {𝓁} use Resources, emp, ◌∗◌
 from RattleAssertions.Shares use whole
@@ -39,13 +38,12 @@ from RattleSep.Statements.Steps {𝓁} use
     Invariant, arriving, assigning, branching, computing, joining, looping, repeating, returning,
     rewriting, typing
 from RattleSpecs.Contract {𝓁} use the_logic
-from RattleSpecs.Proofs.SepAssertion {𝓁} use along, first as first_part, itself, mono, ◌⨾◌
+from RattleSpecs.Proofs.SepAssertion {𝓁} use first as first_part, itself, mono, ◌⨾◌
 from RattleSpecs.Proofs.SepObtaining use obtain
 from RattleSpecs.Proofs.SepQuantifiers use choosing, give
 from RattleSpecs.Proofs.SepScript {𝓁} use have, ◌>>=◌, ◌>>◌
 from native.List use length
 from native.Nat use div-le_self, mod-eq_of_lt, mul-add-mod_self_right
-from std.Bool use true
 from std.List use List, [], ◌∷◌
 from std.Path use ap, refl, ◌∙◌, ◌≡◌
 
@@ -213,71 +211,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
     returning refl
     leave _ ("used" ∷ parts) refl tt refl
         (mono itself (lists_in P used longer (is_page, omega, still_fits)))
-
-  pub page-cut_zeros-by_hand : goals.page-cut_zeros
-  page-cut_zeros-by_hand = in_page_cut_zeros λ B t here τ P used. do
-    let size = P.block_size
-    let parts = [ "head", "free", "local_head", "local", "capacity", "reserved", "new", "uncut",
-        "start", "size", "share" ]
-    have [ "pre" ] [ "used", "lists" ] itself
-    old ← obtain "lists" (lists_out P used)
-    have [ "lists" ] parts itself
-    let (l, (is_page, counted, fits)) = old
-    let index = l.capacity
-    let reserved = room_in P.segment P.index / size
-    let within = within_reserved P index is_page fits
-    let small = count_in_space P reserved is_page (reserved_fits P reserved is_page omega)
-    let none = mono itself (lists_in P used l old.1) ⨾ cut_none P used null refl
-    loading _ _ "new" refl itself
-    assigning refl
-    is_new ← branching refl λ _. do
-      past_copies refl
-      returning refl
-      leave _ ("used" ∷ parts) refl null refl none
-    loading _ _ "head" refl itself
-    past_copies refl
-    assigning refl
-    assigning refl
-    _ ← branching refl λ _. do
-      past_copies refl
-      returning refl
-      leave _ ("used" ∷ parts) refl null refl none
-    loading _ _ "capacity" refl itself
-    loading _ _ "reserved" refl itself
-    assigning refl
-    has_room ← branching refl λ _. do
-      past_copies refl
-      returning refl
-      leave _ ("used" ∷ parts) refl null refl none
-    let more : index + 1 ≤ reserved = grind only (has_room, within)
-    let is_block : IsBlock P index = (is_page, reserved_fits P (index + 1) is_page more)
-    let in_space = (block_span P index is_block).in_space
-    let address : (block_at P 0).address + index * size ≡ (block_at P index).address =
-        omega (first_offset P)
-    let still_new : l.is_new ≡ true = grind only is_new
-    computing refl (usize_result (index + 1) (omega only (more, small)))
-    storing "capacity" refl (points_room _ _ _)
-    loading _ _ "used" refl itself
-    computing refl (usize_result (used + 1) (omega only (counted, more, small)))
-    storing "used" refl (points_room _ _ _)
-    loading _ _ "start" refl itself
-    past_copies refl
-    assigning refl
-    loading _ _ "size" refl itself
-    computing refl (usize_result (index * size) omega)
-    computing refl (usize_result ((block_at P 0).address + index * size) omega)
-    rewriting_latest refl (ap (λ a. a_usize a) address)
-    assigning refl
-    past_copies refl
-    returning refl
-    have [ "uncut", "start", "size", "share" ] [ "block", "uncut", "start", "size", "share" ]
-        (cut_unused P l.is_new index is_block)
-    have [ "block" ] [ "block" ]
-        (along (λ b. mean (permit P index ⋆ unused_bytes b (block_at P index) size)) still_new)
-    have ("used" ∷ parts) [ "blocks" ] (
-        mono itself (
-          lists_in P (used + 1) (record l { capacity = index + 1 }) (is_page, omega, is_block.1)))
-    leave _ [ "blocks", "block" ] refl (block_at P index) refl (cut_one P used index is_block)
 
   pub page-block_of-by_hand : goals.page-block_of
   page-block_of-by_hand = in_page_block_of λ B t here τ P i offset _ is_inside. do

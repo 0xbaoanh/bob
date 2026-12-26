@@ -4,11 +4,11 @@
 -- The empty pages that a heap keeps, and its run of frees.
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌
 use Rattle.pool.mir
-from Rattle.pool.specs.Basics use below, each, has_pointer, has_size, if_null
+from Rattle.pool.specs.Basics use below, each, has_pointer, has_size
 from Rattle.pool.specs.Layout use Page, Segment, page_at, page_header
 from Rattle.pool.specs.Pages use backs, blank, known
 from Rattle.pool.specs.Remote use chain
-from Rattle.pool.specs.Queue use queue, unlinked
+from Rattle.pool.specs.Queue use queue
 use Rattle.pool.types as types
 from RattleAssertions.Shares use whole
 from RattleLanguage.Types use Concrete, Declarations, array_of, instance_of, no_args
@@ -17,7 +17,6 @@ from RattleOwnership.Atom use has_remainder
 from RattleOwnership.Formula use Formula, fatom, ftrue, ◌⋆◌
 from RattleOwnership.Formula.Binders use fgiven, fsome
 from RattleOwnership.Values use IsPlace, field_pointer, usize_type
-from std.Bool use Bool, cond
 from std.List use List, [], map, ◌∷◌
 from std.Option use some
 from std.Path use ◌≡◌
@@ -42,15 +41,6 @@ mod _ ⦃D : Declarations⦄ where
   abbrev pub blanks {𝓁} : (first : Pointer) (page_count : ℕ) → Formula {𝓁}
   blanks first count =
       fsome (List (Place count)) λ all. queue first (map header_at all) ⋆ each all blank_at
-
-  abbrev pub some_blank {𝓁} : Pointer → (page_count : ℕ) → Formula {𝓁}
-  some_blank p count = fsome ((z : Place count) × (p ≡ header_at z)) λ z. unlinked p ⋆ blank_at z.0
-
-  abbrev pub maybe_blank {𝓁} : Pointer → (page_count : ℕ) → Formula {𝓁}
-  maybe_blank p count = if_null p ftrue (some_blank p count)
-
-  abbrev pub blank_unless {𝓁} : (is_kept : Bool) → Pointer → (page_count : ℕ) → Formula {𝓁}
-  blank_unless is_kept p count = cond is_kept ftrue (some_blank p count)
 
   abbrev pub any_size {𝓁} : Pointer → Formula {𝓁}
   any_size p = fsome ℕ (has_size whole p)

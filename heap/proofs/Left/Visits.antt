@@ -14,28 +14,23 @@ from Rattle.pool.crate.proofs.Calling.Bodies {𝓁} use call, entered, leave
 from Rattle.pool.crate.proofs.Calling.Calls {𝓁} use
     to_segment_of, to_segment_unmap, to_stack_next, to_stack_push, to_stack_take
 from Rattle.pool.crate.proofs.Calling.Hints {𝓁} use
-    to_hints_free_in, to_hints_count_filled, to_hints_mark, to_hints_clear_notes,
-    to_hints_note_visit, to_slots_top, to_slots_is_empty
+    to_hints_count_filled, to_hints_mark, to_hints_clear_notes, to_hints_note_visit, to_slots_top,
+    to_slots_is_empty
 from Rattle.pool.crate.proofs.Calling.Left {𝓁} use
-    in_abandoned_visits_lend_room, in_abandoned_visits_lend_free, in_abandoned_visits_settle,
-    to_abandoned_visits_settle
+    in_abandoned_visits_settle, to_abandoned_visits_settle
 from Rattle.pool.crate.proofs.Calling.Visits {𝓁} use
-    in_abandoned_visits_arrive, in_abandoned_visits_put_back, in_abandoned_visits_push,
-    in_abandoned_visits_is_gone, to_abandoned_visits_arrive, to_abandoned_visits_put,
-    to_abandoned_visits_put_back, to_abandoned_visits_push, to_abandoned_visits_is_gone,
-    to_abandoned_visits_tidy, to_abandoned_visits_take_room, to_abandoned_visits_take_free,
-    to_abandoned_visits_offers
+    in_abandoned_visits_arrive, in_abandoned_visits_push, in_abandoned_visits_is_gone,
+    to_abandoned_visits_arrive, to_abandoned_visits_push, to_abandoned_visits_push,
+    to_abandoned_visits_is_gone, to_abandoned_visits_tidy
 from Rattle.pool.crate.proofs.Laws.Basics {𝓁} use cond_out
 from Rattle.pool.crate.proofs.Laws.Fields {𝓁} use masked
 from Rattle.pool.crate.proofs.Left.Laws {𝓁} use some_left, taken_off
 use Rattle.pool.crate.src
 from Rattle.pool.specs.Basics use no_token
 from Rattle.pool.specs.Layout use segment_field
-from Rattle.pool.specs.Lent use blanks
 from Rattle.pool.specs.Segments use abandoned, abandoned_segments, segment
-from Rattle.pool.specs.Slots use maybe_lent, waits
+from Rattle.pool.specs.Slots use waits
 from Rattle.pool.specs.Stack use entries
-from Rattle.os.specs.Lock.Tail use null
 from RattleAssertions.Assertion {𝓁} use Resources, ◌∗◌
 from RattleContracts.Steps {𝓁, 𝓁} use leaving
 from RattleLanguage.Value use Pointer, Value, ptr
@@ -44,16 +39,14 @@ from RattleOwnership.Formula {𝓁} use ftrue
 from RattleOwnership.Meaning {𝓁} use mean
 from RattleOwnership.Setting {𝓁} use
     Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
-from RattleOwnership.Values use a_usize
 from RattleSep.Obtaining use learn
 from RattleSep.Places.Laws {𝓁} use room_place
 from RattleSep.Places.Typing use place_non_null
 from RattleSep.Statements.Accesses {𝓁} use loading
 from RattleSep.Statements.Copies {𝓁} use past_copies
 from RattleSep.Statements.Effects {𝓁} use addressing_part
-from RattleSep.Statements.Scalars use typed_usize, usize_difference
 from RattleSep.Statements.Steps {𝓁} use
-    Invariant, assigning, branching, computing, looping, repeating, returning, rewriting, typing
+    Invariant, assigning, branching, looping, repeating, returning, rewriting
 from RattleSpecs.Contract {𝓁} use the_logic
 from RattleSpecs.Proofs.SepAssertion {𝓁} use alone, first, itself, mono
 from RattleSpecs.Proofs.SepObtaining use obtain
@@ -124,160 +117,12 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
     _ ← branching refl λ stays. do
       past_copies refl
       _ ←
-          call (to_abandoned_visits_put here refl p at in_range) [ "pre" ] "_" refl
+          call (to_abandoned_visits_push here refl p at in_range) [ "pre" ] "_" refl
             (cond_out false ftrue (waits p) (grind only stays))
       returning refl
       leave _ [] refl tt refl itself
     returning refl
     leave _ [] refl tt refl itself
-
-  pub abandoned-visits-lend_room-by_hand : goals.abandoned-visits-lend_room
-  abandoned-visits-lend_room-by_hand =
-      in_abandoned_visits_lend_room λ _ _ here _ at kind bin (in_range, small). do
-        past_copies refl
-        start ← call (to_abandoned_visits_arrive here refl at in_range) [] "pile" refl itself
-        past_copies refl
-        assigning refl
-        assigning refl
-        _ ← branching refl λ _. do
-          past_copies refl
-          returning refl
-          leave _ [] refl _ refl itself
-        past_copies refl
-        is_stale ← call (to_hints_clear_notes here refl at in_range) [] "_" refl itself
-        past_copies refl
-        let visiting : Invariant = record {
-          Ghost = ℕ × Pointer × Pointer;
-          locals = λ g. [ (4, ptr g.2), (5, ptr g.1) ];
-          holds = λ g. mean (entries abandoned 0 g.0 g.1) ∗ mean (maybe_lent g.2 bin);
-          size = λ g. g.0;
-        }
-        all ← obtain "pile" itself
-        (left_over, p, found) ← looping visiting (all, start, null) [ "pile" ] "all" refl alone
-        have [ "all" ] [ "pile", "found" ] itself
-        past_copies refl
-        assigning refl
-        assigning refl
-        _ ← branching refl λ not_null. do
-          (fewer, less) ← obtain "pile" (some_left abandoned left_over p grind)
-          past_copies refl
-          next ← call (to_stack_next here refl abandoned_segments 0 fewer p) [ "pile" ] "pile" refl itself
-          have [ "pile" ] [ "unstacked", "segment", "pile" ] itself
-          have [ "unstacked", "segment" ] [ "segment" ] (taken_off p)
-          past_copies refl
-          _ ← call (to_segment_of here refl p) [] "_" refl itself
-          let q = masked p
-          past_copies refl
-          is_gone ←
-              call (to_abandoned_visits_is_gone here refl q at is_stale in_range) [ "segment" ]
-                "segment" refl itself
-          assigning refl
-          _ ← branching refl λ stays. do
-            have [ "segment" ] [ "segment" ] (cond_out false ftrue (waits q) (grind only stays))
-            past_copies refl
-            assigning refl
-            assigning refl
-            _ ← branching refl λ _. do
-              past_copies refl
-              page ←
-                  call (to_abandoned_visits_take_room here refl q kind bin) [ "segment" ] "segment"
-                    refl itself
-              have [ "segment" ] [ "segment", "page" ] itself
-              past_copies refl
-              _ ←
-                  call (to_abandoned_visits_put_back here refl q at kind is_stale (in_range, small))
-                    [ "segment" ] "_" refl itself
-              past_copies refl
-              repeating (fewer, next, page) [ "pile", "page" ] refl itself itself less
-            past_copies refl
-            _ ←
-                call (to_abandoned_visits_put_back here refl q at kind is_stale (in_range, small))
-                  [ "segment" ] "_" refl itself
-            past_copies refl
-            repeating (fewer, next, found) [ "pile", "found" ] refl itself itself less
-          past_copies refl
-          repeating (fewer, next, found) [ "pile", "found" ] refl itself itself less
-        past_copies refl
-        assigning refl
-        assigning refl
-        past_copies refl
-        assigning refl
-        assigning refl
-        _ ← call (to_hints_note_visit here refl at _ in_range) [] "_" refl itself
-        past_copies refl
-        returning refl
-        leave _ [ "found" ] refl found refl itself
-
-  pub abandoned-visits-lend_free-by_hand : goals.abandoned-visits-lend_free
-  abandoned-visits-lend_free-by_hand =
-      in_abandoned_visits_lend_free λ _ _ here _ at page_count into most in_range. do
-        typed ← typing 3 refl
-        past_copies refl
-        start ← call (to_abandoned_visits_arrive here refl at in_range) [] "pile" refl itself
-        past_copies refl
-        assigning refl
-        assigning refl
-        _ ← branching refl λ _. do
-          past_copies refl
-          returning refl
-          leave _ [ "pre" ] refl (0, omega) refl itself
-        past_copies refl
-        is_stale ← call (to_hints_clear_notes here refl at in_range) [] "_" refl itself
-        past_copies refl
-        let visiting : Invariant = record {
-          Ghost = ℕ × Pointer × (left : ℕ) × left ≤ most;
-          locals = λ g. [ (5, a_usize g.2), (6, ptr g.1) ];
-          holds = λ g. mean (entries abandoned 0 g.0 g.1) ∗ mean (blanks into page_count);
-          size = λ g. g.0;
-        }
-        all ← obtain "pile" itself
-        (left_over, p, left, at_most) ←
-            looping visiting (all, start, most, omega) [ "pile", "pre" ] "all" refl itself
-        have [ "all" ] [ "pile", "blanks" ] itself
-        past_copies refl
-        assigning refl
-        assigning refl
-        _ ← branching refl λ not_null. do
-          (fewer, less) ← obtain "pile" (some_left abandoned left_over p grind)
-          past_copies refl
-          next ← call (to_stack_next here refl abandoned_segments 0 fewer p) [ "pile" ] "pile" refl itself
-          have [ "pile" ] [ "unstacked", "segment", "pile" ] itself
-          have [ "unstacked", "segment" ] [ "segment" ] (taken_off p)
-          past_copies refl
-          _ ← call (to_segment_of here refl p) [] "_" refl itself
-          let q = masked p
-          past_copies refl
-          is_gone ←
-              call (to_abandoned_visits_is_gone here refl q at is_stale in_range) [ "segment" ]
-                "segment" refl itself
-          assigning refl
-          _ ← branching refl λ stays. do
-            have [ "segment" ] [ "segment" ] (cond_out false ftrue (waits q) (grind only stays))
-            past_copies refl
-            (still, fewer_wanted) ←
-                call (to_abandoned_visits_take_free here refl q page_count into left)
-                  [ "segment", "blanks" ] "segment" refl itself
-            have [ "segment" ] [ "segment", "blanks" ] itself
-            past_copies refl
-            (kind, small) ← call (to_hints_free_in here refl page_count) [] "_" refl itself
-            past_copies refl
-            _ ←
-                call (to_abandoned_visits_put_back here refl q at kind is_stale (in_range, small))
-                  [ "segment" ] "_" refl itself
-            past_copies refl
-            repeating (fewer, next, still, omega) [ "pile", "blanks" ] refl itself itself less
-          past_copies refl
-          repeating (fewer, next, left, at_most) [ "pile", "blanks" ] refl itself itself less
-        past_copies refl
-        assigning refl
-        past_copies refl
-        assigning refl
-        assigning refl
-        _ ← call (to_hints_note_visit here refl at _ in_range) [] "_" refl itself
-        past_copies refl
-        computing refl (usize_difference most left at_most (typed_usize typed).1)
-        returning refl
-        leave _ [ "blanks" ] refl (most - left, omega) refl itself
 
   pub abandoned-visits-arrive-by_hand : goals.abandoned-visits-arrive
   unfolding alive
@@ -339,29 +184,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
     past_copies refl
     returning refl
     leave _ [] refl true refl itself
-
-  pub abandoned-visits-put_back-by_hand : goals.abandoned-visits-put_back
-  abandoned-visits-put_back-by_hand =
-      in_abandoned_visits_put_back λ _ _ here _ p at kind is_stale (in_range, small). do
-        past_copies refl
-        _ ← branching refl λ _. do
-          past_copies refl
-          _ ← call (to_abandoned_visits_put here refl p at in_range) [ "pre" ] "_" refl itself
-          past_copies refl
-          returning refl
-          leave _ [] refl tt refl itself
-        past_copies refl
-        _ ← call (to_abandoned_visits_offers here refl p kind) [ "pre" ] "pre" refl itself
-        past_copies refl
-        _ ← call (to_abandoned_visits_push here refl p at in_range) [ "pre" ] "_" refl itself
-        past_copies refl
-        _ ← branching refl λ _. do
-          past_copies refl
-          _ ← call (to_hints_mark here refl kind at true (small, in_range)) [] "_" refl itself
-          returning refl
-          leave _ [] refl tt refl itself
-        returning refl
-        leave _ [] refl tt refl itself
 
   pub abandoned-visits-push-by_hand : goals.abandoned-visits-push
   abandoned-visits-push-by_hand = in_abandoned_visits_push λ _ _ here _ p at in_range. do

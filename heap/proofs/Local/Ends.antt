@@ -23,7 +23,6 @@ from Rattle.pool.crate.proofs.Calling.Calls {𝓁} use
     to_shared_new_id, to_shared_spare_heap
 from Rattle.pool.crate.proofs.Calling.Finding {𝓁} use to_abandoned_give_up
 from Rattle.pool.crate.proofs.Calling.Left {𝓁} use to_abandoned_leave
-from Rattle.pool.crate.proofs.Calling.Lent {𝓁} use to_lent_hand_back
 from Rattle.pool.crate.proofs.Calling.LocalCalls {𝓁} use
     to_local_abandon, to_local_empty_bin, to_local_free_delayed, to_local_free_page,
     to_local_move_from_full
