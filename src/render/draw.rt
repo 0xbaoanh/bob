@@ -4,7 +4,7 @@
 // Places in lists are reckoned without checks of the sums, as each list checks the place itself.
 
 use super::*;
-use std::simd::{f32x4, f64x4};
+use std::simd::f32x4;
 
 /// Where things are seen from: `f` is ahead, `r` and `u` are right and up, as many pixels to a metre (1 m ahead
 /// if in perspective) long. The depth of a point is 1 / its way ahead; with `far` above 0, where nothing gets
@@ -84,7 +84,7 @@ impl View {
     }
 
     /// Pixel and way ahead.
-    #[inline(never)]
+    #[inline(always)]
     fn see(&self, p: V3) -> V3 {
         let q = p.sub(self.o);
         v3(q.dot(self.r), q.dot(self.u), q.dot(self.f))
@@ -480,7 +480,7 @@ fn axis(i: usize) -> V3 {
 }
 
 /// Where in the tables d is.
-#[inline(never)]
+#[inline(always)]
 fn turned(d: &V3) -> (Real, Real) {
     (d.y.atan2(d.x) / PI * 16.0 + 47.5, clamp(clamp(d.z, rl(-1.0), rl(1.0)).acos() / PI * 16.0 - 0.5, rl(0.0), rl(14.999)))
 }
@@ -545,10 +545,14 @@ impl<'a> Stage<'a> {
         let much = (cx * cx + v.r.len2()).sqrt();
         let mut k = 0;
         while let Some(i) = list.get(k) {
-            if let (Some((mid, r)), true) = (self.balls.get(k / 32), k % 32 == 0 && per == 1) {
-                let [x, y, off, _] = seen(&v.at, *mid).to_array();
-                let (off, by) = (rl(off), much * *r);
-                if [rl(x), rl(y), off * side - x, off * side - y].iter().any(|e| *e + by <= rl(0.0)) || off + *r <= rl(0.0) || off - *r > v.reach {
+            if k % 32 == 0 && per == 1 {
+                let (mid, r) = self.balls.at(k / 32);
+                // How far in from each side, and from the place seen from and as far as it sees.
+                let p = seen(&v.at, *mid);
+                let [x, y, off, _] = p.to_array();
+                let in4 = low(p, f64x4::splat(off) * f64x4::from_array([v.w.f(), v.w.f(), 2.0, 2.0]) - p);
+                let [a, b, c, _] = in4.to_array();
+                if fmin(rl(a), rl(b)) + much * *r <= rl(0.0) || rl(c) + *r <= rl(0.0) || rl(off) - *r > v.reach {
                     k = k.wrapping_add(32);
                     continue;
                 }
