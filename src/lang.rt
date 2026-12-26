@@ -2476,7 +2476,7 @@ impl Interp {
         if let Some(c) = self.loose.take() {
             let n = shells(m);
             if n > 1 && !starts(name, "_") {
-                self.note(words!(name, w!(" is "), n, m!(" separate pieces: what was added near ("), Fixed(c.x, 3), w!(", "), Fixed(c.y, 3), w!(", "), Fixed(c.z, 3), m!(") does not touch the rest")));
+                self.note(words!(name, w!(" is "), n, t!(" separate pieces: what was added near ("), Fixed(c.x, 3), w!(", "), Fixed(c.y, 3), w!(", "), Fixed(c.z, 3), t!(") does not touch the rest")));
             }
         }
     }
@@ -4676,7 +4676,7 @@ pub fn warnings(sc: &Scene, mut out: Vec<String>) -> Vec<String> {
         i = i.up();
     }
     if pairs > 0 {
-        put!(near, m!("; join them with add() or move one"));
+        put!(near, t!("; join them with add() or move one"));
         out.put(near);
     }
     out
