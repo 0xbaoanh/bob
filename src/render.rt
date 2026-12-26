@@ -3508,10 +3508,10 @@ fn reach(tris: &Vec<Tri>, c: V3, n: V3) -> Real {
     out
 }
 
-/// Whether one of two numbers is much larger than the other.
+/// Whether two colours differ by more than a tenth or so.
 #[inline(never)]
-fn unlike(x: Real, y: Real) -> bool {
-    (x - y).abs() > 0.2 * (x.abs() + y.abs())
+fn unlike(a: V3, b: V3) -> bool {
+    a.sub(b).len2() > 0.003 * a.add(b).len2()
 }
 
 /// How far, in pixels, what a picture shows goes on it from the scene `a` to the scene `b`, which are alike but for
@@ -3520,13 +3520,16 @@ fn unlike(x: Real, y: Real) -> bool {
 pub fn travel(a: &Scene, b: &Scene, held: &Held) -> Real {
     let (rs, v, z) = (&a.render, &a.world, &b.world);
     // What moves by itself, or lights that go on, off or elsewhere; or it is not known yet where the camera is.
-    let mut much = held.hi.x < held.lo.x && !a.camera.set || a.parts.len() != b.parts.len() || a.lights.len() != b.lights.len() || a.air.much > rl(0.0) || a.air.wind != V3::zero() && a.furry() || unlike(v.sun_strength, z.sun_strength) || unlike(v.strength, z.strength);
+    let mut much = held.hi.x < held.lo.x && !a.camera.set || a.parts.len() != b.parts.len() || a.lights.len() != b.lights.len() || a.air.much + a.air.wind.len2() > rl(0.0);
     let mut far = v.sun_dir.sub(z.sun_dir).len2() + (v.hdri_rot - z.hdri_rot).abs();
     for (p, q) in a.lights.iter().zip(b.lights.iter()) {
         calm();
         far = far + p.pos.sub(q.pos).len2() + p.dir.sub(q.dir).len2();
-        much = much || unlike(p.power, q.power);
+        much |= unlike(p.color.mul(p.power), q.color.mul(q.power));
     }
+    let sky = |w: &World| w.top.add(w.horizon).mul(w.strength).add(w.sun_color.mul(w.sun_strength));
+    much |= unlike(sky(v), sky(z));
+    let shows = |m: &Material| m.color.add(V3::splat(rl(0.1))).mul(m.alpha).add(m.emissive.mul(m.emission_strength));
     let (w, h) = (rl(rs.width.max(8).f64()), rl(rs.height.max(8).f64()));
     let none = Vec::new();
     let (c, d) = (frame_camera(a, &none, held.lo, held.hi, w / h), frame_camera(b, &none, held.lo, held.hi, w / h));
@@ -3545,14 +3548,11 @@ pub fn travel(a: &Scene, b: &Scene, held: &Held) -> Real {
         let p = c.floor(rl(x), rl(y), w / h, held.lo.z, &mut t);
         go(p, p, true);
     }
-    let still = c.pos == d.pos && c.fwd == d.fwd && c.tan_half == d.tan_half;
     for ((_, p), (_, q)) in a.parts.iter().zip(b.parts.iter()) {
-        much = much || p.verts.len() != q.verts.len() || unlike(p.mat.emission_strength, q.mat.emission_strength) || unlike(p.mat.alpha, q.mat.alpha);
-        if !still || !std::ptr::eq(&***p, &***q) {
-            for (u, v) in p.verts.iter().zip(q.verts.iter()) {
-                calm();
-                go(*u, *v, u != v);
-            }
+        much |= p.verts.len() != q.verts.len() || unlike(shows(&p.mat), shows(&q.mat));
+        for (u, v) in p.verts.iter().zip(q.verts.iter()) {
+            calm();
+            go(*u, *v, u != v);
         }
     }
     if much || far > rl(0.0) {

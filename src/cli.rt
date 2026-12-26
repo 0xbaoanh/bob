@@ -738,7 +738,7 @@ fn picture(it: &mut Interp, src: &str, o: &Opts, k: usize, n: usize, fps: usize)
         let_go(was);
         r?;
         let far = fmin(far, rl(99.0));
-        moments = (far / 1.5).to_usize().min((far / 2.0).to_usize().max(look.3 / 7)).plus(1).min(most);
+        moments = (far / 1.5).to_usize().min((far / 2.0).to_usize().max(look.3 / 7)).min(most.minus(1)).plus(1);
     }
     look.3 = look.3.plus(moments).minus(1) / moments;
     let mut sum = Vec::new();
