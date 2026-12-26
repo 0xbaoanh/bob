@@ -527,13 +527,14 @@ def fold_copies(parts):
             runs.append([stem, at, at, rest, lo, hi, [(name, part)]])
     out = {}
     for stem, first, last, rest, lo, hi, each in runs:
-        if len(each) < 3:
+        label = "%s_%s..%s" % (stem, first, last)
+        if len(each) < 3 or label in parts:
             out.update(each)
         else:
             sizes = [box_size(p) for _, p in each]
             same = all(abs(a - b) <= t + u for s, t in sizes for r, u in sizes[:1] for a, b in zip(s, r))
             head = {"copies": len(each)} if same else {"parts": len(each), "sizes": "vary"}
-            out["%s_%d..%d" % (stem, first, last)] = dict(head, **rest, bbox_min=lo, bbox_max=hi)
+            out[label] = dict(head, **rest, bbox_min=lo, bbox_max=hi)
     return out
 
 
