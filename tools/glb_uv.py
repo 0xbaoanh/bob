@@ -116,8 +116,13 @@ def box_uv(p, n, scale):
 
 def script_unit(doc):
     """Metres in one unit of the script: where that is not 1, Bob puts all under one node that scales by it."""
-    roots = [doc['nodes'][i] for s in doc.get('scenes', []) for i in s.get('nodes', [])]
-    return roots[0]['scale'][0] if len(roots) == 1 and roots[0].get('name') == 'units' and 'scale' in roots[0] else 1
+    # A second root rules out a units node. Don't collect an entire scene for each material.
+    roots = (i for s in doc.get('scenes', []) for i in s.get('nodes', []))
+    first = next(roots, None)
+    if first is None or next(roots, None) is not None:
+        return 1
+    root = doc['nodes'][first]
+    return root['scale'][0] if root.get('name') == 'units' and 'scale' in root else 1
 
 
 def material_scale(doc, index, fallback):
@@ -150,17 +155,19 @@ def times(a, b):
 
 def places(doc):
     """For each mesh, where its nodes put it in the scene: [(world matrix, [nodes])]. A skinned
-    mesh does not move with its node; its vertices are in the scene as they are, at rest."""
+    mesh ignores its node transform. Its rest vertices are in script units, with the same
+    conversion to metres as the skeleton."""
     nodes = doc.get('nodes', [])
     world, todo = {}, [(i, IDENTITY) for i in set(range(len(nodes))) - {c for n in nodes for c in n.get('children', [])}]
     while todo:
         i, up = todo.pop()
         world[i] = times(up, node_matrix(nodes[i]))
         todo.extend((c, world[i]) for c in nodes[i].get('children', []))
+    rest = node_matrix({'scale': [script_unit(doc)] * 3})
     out = [{} for _ in doc.get('meshes', [])]
     for i, node in enumerate(nodes):
         if 'mesh' in node:
-            m = IDENTITY if 'skin' in node else world.get(i, IDENTITY)
+            m = rest if 'skin' in node else world.get(i, IDENTITY)
             out[node['mesh']].setdefault(m, []).append(node)
     return [list(p.items()) or [(IDENTITY, [])] for p in out]
 
