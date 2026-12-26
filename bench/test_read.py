@@ -201,6 +201,14 @@ class Read(unittest.TestCase):
                 self.assertEqual(list(parts), ["bar"])
                 self.check(parts["bar"], (50.8, 0, 0), (76.2, 50.8, 76.2), 6 * 25.4 ** 3)
 
+    def test_3mf_root_that_is_not_there(self):
+        rels = '<Relationships><Relationship Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" Target="/3D/a%20b.model"/></Relationships>'
+        path = self.dir / "odd.3mf"
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("_rels/.rels", rels)
+            z.writestr("3D/a b.model", f'<model unit="inch"><resources><object id="1">{MESH}</object></resources><build><item objectid="1"/></build></model>')
+        self.assertEqual(len(self.inspect("odd.3mf", path.read_bytes())), 1)
+
     def test_3mf_unit_without_relationships(self):
         path = self.dir / "bar.3mf"
         path.write_bytes(three_mf(f'<object id="1" name="bar">{MESH}</object>', '<item objectid="1"/>',
