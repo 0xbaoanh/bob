@@ -3898,18 +3898,19 @@ fn two_passes(ctx: &mut Ctx, cam: &Cam, seed: u64, w: usize, h: usize, spp: usiz
         let n = (a.load(Ordering::Relaxed) >> 40) as u64;
         hits = hits.saturating_add(if n < 4 { 0 } else { n });
     }
-    let part = if hits < (w.times(h).times(some) / 10) as u64 {
-        crate::math::empty(&mut ctx.spots);
-        rl(1.0)
-    } else {
-        rl(0.92)
-    };
     let mut sum = V3::zero();
     for r in &more {
         sum = sum.add(pixel(r, w, 1));
     }
+    let all = if hits < (w.times(h).times(some) / 10) as u64 {
+        crate::math::empty(&mut ctx.spots);
+        // Where nearly every pixel is noisy, all of them get a little less.
+        fmin(sum.x, rl(w.times(h).times(spp.minus(some)).f64_in()) * 0.78)
+    } else {
+        sum.x * 0.92
+    };
     let rows = Mutex::new(rows);
-    let out = trace_rows(ctx, cam, seed, w, h, some, aspect, threads, Some((&rows, &more)), part * sum.x / (sum.y + 1e-30));
+    let out = trace_rows(ctx, cam, seed, w, h, some, aspect, threads, Some((&rows, &more)), all / (sum.y + 1e-30));
     free!(more);
     crate::math::empty(&mut ctx.spots);
     out
