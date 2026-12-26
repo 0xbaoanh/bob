@@ -1084,14 +1084,21 @@ fn left_out(sc: &mut Scene, chosen: &Vec<usize>) {
     }
 }
 
-/// A number for the path of a file, the same for two of them once in 10^19.
+/// A number for a file, the same for two of them once in 10^19: of its place on the disk once it is
+/// there, as two paths can lead to it, else of its path.
+#[unconfined]
 #[inline(never)]
 fn path_key(path: &str) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    if let Ok(m) = std::fs::metadata(path) {
+        return m.dev().wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ m.ino();
+    }
     path.as_bytes().iter().fold(5381, |h: u64, b| (h ^ *b as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29))
 }
 
 /// Stops a script with too many frames, and one that would write a file that has its key in `past`:
 /// a frame can have the name of another script's picture.
+#[unconfined]
 fn allowed(o: &Opts, n: usize, fps: usize, past: &Vec<u64>) -> Result<(), Fail> {
     if n < 1 || n > 10000 || fps < 1 || fps > 1000 {
         return Err(m!("frames must be 1 to 10000 and fps 1 to 1000").fail());

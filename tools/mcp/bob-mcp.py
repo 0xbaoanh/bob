@@ -31,7 +31,8 @@ import sys
 import threading
 import time
 import zlib
-from itertools import accumulate
+from functools import reduce
+from operator import add, floordiv, mul
 from urllib.parse import urlsplit
 
 SERVER_VERSION = "0.1.0"
@@ -384,6 +385,7 @@ def png_read(data):
         raise ValueError("unsupported PNG format")
     raw = zlib.decompress(b"".join(idat))
     stride = w * ch
+    low, high = (int.from_bytes(b * stride, "little") for b in (b"\x7f", b"\x80"))
     rows, prev = [], bytes(stride)
     for y in range(h):
         f = raw[y * (stride + 1)]
@@ -391,10 +393,13 @@ def png_read(data):
         if f == 0:
             cur = bytes(line)
         elif f == 1:
-            cur = bytearray(stride)
-            for c in range(ch):
-                cur[c::ch] = bytes(v & 255 for v in accumulate(line[c::ch]))
-            cur = bytes(cur)
+            # The whole row as one number: add it to itself, moved on by 1, 2, 4, ... pixels.
+            x, by = int.from_bytes(line, "little"), 8 * ch
+            while by < 8 * stride:
+                t = x << by & low + high
+                x = (x & low) + (t & low) ^ (x ^ t) & high  # no carry from one byte to the next
+                by *= 2
+            cur = x.to_bytes(stride, "little")
         else:
             cur = bytearray(line)
             for i in range(stride):
@@ -416,6 +421,11 @@ def png_read(data):
     return w, h, ch, color, rows
 
 
+def add_up(rows):
+    """The sums of the columns. Only a few rows go in nested maps, as thousands overflow the stack."""
+    return list(reduce(lambda a, b: map(add, a, b), rows) if len(rows) < 10 else map(sum, zip(*rows)))
+
+
 def png_shrink(w, h, ch, rows, k):
     """Box-filters the image down by whole factors up to k, keeping at least 1 px per side.
     RGBA colour is weighted by alpha, as bob writes straight alpha, so transparent edges keep
@@ -424,50 +434,49 @@ def png_shrink(w, h, ch, rows, k):
     ow, oh = w // kx, h // ky
     # Fold partial boxes into the last column and row without changing preview dimensions.
     last_x = (ow - 1) * kx
+
+    def boxes(band):
+        if len(band) > 8:
+            band = [add_up(band)]
+        return add_up([r[x:last_x:kx] for r in band for x in range(kx)]) + [sum(sum(r[last_x:]) for r in band)]
+
+    def divide(sums, by, half):
+        return bytes(map(floordiv, map(add, sums, half), by))
+
     out = []
     for oy in range(oh):
         band = rows[oy * ky : h if oy == oh - 1 else (oy + 1) * ky]
-        line = bytearray(ow * ch)
-        if ch == 4:
-            for ox in range(ow):
-                left = ox * kx
-                right = w if ox == ow - 1 else left + kx
-                area = (right - left) * len(band)
-                s = [0, 0, 0, 0]
-                for r in band:
-                    for i in range(left * 4, right * 4, 4):
-                        a = r[i + 3]
-                        s[0] += r[i] * a
-                        s[1] += r[i + 1] * a
-                        s[2] += r[i + 2] * a
-                        s[3] += a
-                if s[3]:
-                    line[ox * 4 : ox * 4 + 3] = bytes((v + s[3] // 2) // s[3] for v in s[:3])
-                line[ox * 4 + 3] = (s[3] + area // 2) // area
-        else:
-            col = list(map(sum, zip(*band)))
-            area = kx * len(band)
-            last_area = (w - last_x) * len(band)
-            for c in range(ch):
-                parts = [col[j * ch + c : last_x * ch : kx * ch] for j in range(kx)]
-                line[c : (ow - 1) * ch : ch] = bytes((s + area // 2) // area for s in map(sum, zip(*parts)))
-                tail = sum(col[last_x * ch + c :: ch])
-                line[(ow - 1) * ch + c] = (tail + last_area // 2) // last_area
+        by = [kx * len(band)] * (ow - 1) + [(w - last_x) * len(band)]
+        half = [n >> 1 for n in by]
+        alpha = [r[3::4] for r in band] if ch == 4 else []
+        clear = any(a.strip(b"\xff") for a in alpha)
+        line = bytearray(b"\xff" * (ow * ch))
+        if clear:
+            sums = boxes(alpha)
+            line[3::4] = divide(sums, by, half)
+            by, half = [a or 1 for a in sums], [a >> 1 for a in sums]
+        for c in range(min(ch, 3)):
+            plane = [r[c::ch] for r in band]
+            if clear:
+                plane = [list(map(mul, p, a)) for p, a in zip(plane, alpha)]
+            line[c::ch] = divide(boxes(plane), by, half)
         out.append(bytes(line))
     return ow, oh, out
 
 
 def png_write(w, h, ch, color, rows):
     raw = bytearray()
-    for r in rows:  # Sub filter, as bob writes it
+    high = int.from_bytes(b"\x80" * (w * ch), "little")
+    for r in rows:  # Sub filter, as bob writes it: all bytes of a row at once, with no borrow between them
+        a, b = (int.from_bytes(v, "little") for v in (r, bytes(ch) + r[:-ch]))
         raw.append(1)
-        raw += bytes((a - b) & 255 for a, b in zip(r, bytes(ch) + r[:-ch]))
+        raw += ((a | high) - (b & ~high) ^ (a ^ ~b) & high).to_bytes(w * ch, "little")
 
     def chunk(kind, body):
         return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
 
     ihdr = struct.pack(">IIBBBBB", w, h, 8, color, 0, 0, 0)
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b"")
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
 
 
 def png_for_agent(path, width=SHOW_WIDTH):

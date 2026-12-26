@@ -40,6 +40,16 @@ def glb(doc):
 
 
 class Startup(unittest.TestCase):
+    def test_a_script_run_from_another_folder_is_another_preview(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as e:
+            script = os.path.join(d, "mug.pipe")
+            made = [live.Preview(script, cwd) for cwd in (d, os.path.join(d, "."), e)]
+            for p in made:
+                self.addCleanup(p.close)
+            a, b, c = (p.id for p in made)
+            self.assertEqual(a, b)
+            self.assertNotEqual(a, c)
+
     def test_reports_the_error_on_the_last_port(self):
         with tempfile.TemporaryDirectory() as d:
             script = os.path.join(d, "mug.pipe")

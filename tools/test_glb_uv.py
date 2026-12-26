@@ -72,6 +72,15 @@ class UvTests(unittest.TestCase):
     def tearDown(self):
         self.dir.cleanup()
 
+    def test_uv_overflow_keeps_destination(self):
+        tiny_glb(self.src)
+        with open(self.dst, 'wb') as f:
+            f.write(b'keep')
+        with self.assertRaises(OverflowError):
+            main([self.src, self.dst, '--scale', '1e-39'])
+        with open(self.dst, 'rb') as f:
+            self.assertEqual(f.read(), b'keep')
+
     def test_projection_matches_renderer_axes(self):
         tiny_glb(self.src)
         self.assertEqual(main([self.src, self.dst]), 0)
@@ -153,6 +162,17 @@ class UvTests(unittest.TestCase):
         self.assertTrue(doc['materials'][0]['doubleSided'])
         self.assertEqual(uvs, [(0.0, 0.0)] * 6)
         self.assertEqual(len(doc['accessors']), 4)
+
+    def test_a_file_that_is_cut_short_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'a.glb')
+            write_glb(path, {'asset': {'version': '2.0'}, 'buffers': [{'byteLength': 8}]}, bytearray(8))
+            read_glb(path)
+            data = open(path, 'rb').read()
+            with open(path, 'wb') as f:
+                f.write(data[:-4])
+            with self.assertRaisesRegex(ValueError, 'cut short'):
+                read_glb(path)
 
     def test_camera_only_scene_stays_json_only(self):
         doc = {

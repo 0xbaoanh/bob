@@ -95,6 +95,24 @@ def test_frame_case(d):
                   "batch: keep both spellings on a case-sensitive volume")
 
 
+def test_linked_outputs(d):
+    # Two names of one file, as chair.png and Chair.png are on a Windows drive in WSL.
+    for name in ("one", "two", "three"):
+        with open(os.path.join(d, name + ".pipe"), "w") as f:
+            f.write(f"render(size=({dict(one=16, two=24, three=32)[name]},16),spp=1)\nb=box(1)\n")
+    for first, second in (("one", "two"), ("two", "one")):
+        out = tempfile.mkdtemp(dir=d)
+        a, b = (os.path.join(out, n + ".png") for n in ("one", "two"))
+        open(a, "w").close()
+        os.link(a, b)
+        code, lines, _ = bob("eval", "--out-dir", out, "--ext", "png", *(os.path.join(d, n + ".pipe") for n in (first, second, "three")))
+        rows = list(map(json.loads, lines.splitlines()))
+        with open(a, "rb") as f:
+            width = struct.unpack(">I", f.read(20)[16:20])[0]
+        check(code == 1 and [r["ok"] for r in rows] == [True, False, True] and "batch already wrote" in rows[1].get("error", "")
+              and width == (16 if first == "one" else 24), "batch: a second name of a file cannot overwrite it")
+
+
 def test_repeated_output(d):
     # Each frame after the first is appended. Asking twice must not lengthen the movie.
     path = os.path.join(d, "turn.pipe")
@@ -139,6 +157,8 @@ def main():
     try:
         test_frame_collision(d)
         test_frame_case(d)
+        if os.name != "nt":  # there only another spelling is found
+            test_linked_outputs(d)
         test_partial_sequence(d)
         test_repeated_output(d)
         # Every case (passing and failing) and example, in one batch and one by one.

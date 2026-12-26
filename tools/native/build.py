@@ -76,11 +76,6 @@ def host(work):
     edit(work / "main.rs", ("mod kernel;", "mod kernel;\nmod host;"), ("    cli::run();", "    host::start(cli::run);"))
     edit(work / "cli.rs",
          ("String::from_utf8(b)", "crate::host::text(b)"),
-         # Look up the spelling on disk for files already written in a batch. A still named
-         # Chair_0000.png can be the first frame of chair.png on a case-insensitive volume.
-         ("fn path_key(path: &str) -> u64 {", """fn path_key(path: &str) -> u64 {
-    let full = std::fs::canonicalize(path).ok();
-    let path = full.as_deref().and_then(|p| p.to_str()).unwrap_or(path);"""),
          ("""match std::thread::available_parallelism() {
         Ok(n) => n.get(),
         Err(_) => 4,
@@ -100,6 +95,14 @@ def windows(work):
          ("b'.' | b'/')", "b'.' | b'/' | b'\\\\')"),
          ("after(path, b'/')", "path.split(['/', '\\\\']).last().unwrap_or(\"\")"),
          ("for a in std::env::args() {", "for a in crate::host::args() {"),
+         # Two spellings of a file that is there: its full path has the one on the disk.
+         ("""    use std::os::unix::fs::MetadataExt;
+    if let Ok(m) = std::fs::metadata(path) {
+        return m.dev().wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ m.ino();
+    }
+""", """    let full = std::fs::canonicalize(path).ok();
+    let path = full.as_deref().and_then(|p| p.to_str()).unwrap_or(path);
+"""),
          ('memory("/proc/meminfo", "MemAvailable:")', "crate::host::memory().0"),
          ('memory("/proc/self/status", "VmHWM:")', "crate::host::memory().1"))
 
