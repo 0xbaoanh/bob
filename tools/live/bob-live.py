@@ -204,7 +204,9 @@ class Run:
 class Preview:
     def __init__(self, script, cwd):
         self.script, self.cwd = os.path.abspath(script), os.path.abspath(cwd)
-        self.id = hashlib.sha256(os.path.realpath(self.script).encode("utf-8", "replace")).hexdigest()[:16]
+        # The files that a script names are looked for in cwd: from another folder it is another model.
+        what = "\0".join(map(os.path.realpath, (self.script, self.cwd)))
+        self.id = hashlib.sha256(what.encode("utf-8", "replace")).hexdigest()[:16]
         self.tmp = tempfile.mkdtemp(prefix="bob-live-", dir=self.temp_base())
         self.cond = threading.Condition()
         self.closing = False
@@ -687,7 +689,7 @@ def lan_address():
 
 
 def already_open(port, preview_id):
-    """Whether the server on port is a bob-live showing the same script."""
+    """Whether the server on port is a bob-live showing the same script from the same folder."""
     try:
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
         c.request("GET", "/state")
