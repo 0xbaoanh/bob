@@ -404,8 +404,8 @@ def run_script(src, sculta=True, bob=True):
                 dropped[name] = "invalid" if dropped.get(um.group(1)) == "invalid" else "dep"
             elif "empty result" in err:
                 dropped[name] = "empty"
-            elif "matched 0 edges" in err or "found no flat top" in err:
-                dropped[name] = "skip"  # Sculta refuses a no-op; Bob treats it as identity
+            elif any(t in err for t in ("matched 0 edges", "found no flat top", "shell thickness exceeds part dimensions")):
+                dropped[name] = "skip"  # Sculta refuses a no-op or a shell of nothing; Bob's own checks still count
             else:
                 dropped[name] = "invalid"
                 if os.environ.get("FUZZ_DEBUG"):
