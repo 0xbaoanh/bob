@@ -20,7 +20,7 @@ pub struct View {
     h: usize,
     /// How far off what it sees still matters.
     reach: Real,
-    /// See `flat`.
+    /// See `new`.
     at: [f64x4; 5],
 }
 
@@ -98,19 +98,19 @@ impl View {
         v3(k * x, k * y, k * d)
     }
 
-    /// Sets `at`: where it is, and then what a metre along each axis adds to x, y, how far off and depth, the first two and the
-    /// last times how far off, or that is 1 if nothing gets smaller; and what they are at the place it is.
+    /// One that sees any distance. `at` is where it is, and then what a metre along each axis adds to x, y, how far
+    /// off and depth, the first two and the last times how far off, or that is 1 if nothing gets smaller; and what
+    /// they are at the place it is.
     #[inline(never)]
-    fn flat(mut self) -> View {
-        let (cx, cy) = self.mid();
-        let at = |q: V3| {
-            let w = if self.far > rl(0.0) { rl(1.0) } else { q.z };
-            f64x4::from_array([(cx * w + q.x).get(), (cy * w - q.y).get(), w.get(), (1.0 - q.z * self.far).get()])
-        };
-        let o = at(V3::zero());
-        let along = |a: V3| at(v3(a.dot(self.r), a.dot(self.u), a.dot(self.f))) - o;
-        self.at = [wide(self.o), along(AXES[0]), along(AXES[1]), along(AXES[2]), o];
-        self
+    fn new(o: &V3, f: &V3, r: &V3, u: &V3, far: Real, w: usize, h: usize) -> View {
+        let (cx, cy) = (w.f() * rl(0.5), h.f() * rl(0.5));
+        let t = rl(if far > rl(0.0) { 0.0 } else { 1.0 });
+        let four = |a: Real, b: Real, c: Real, d: Real| f64x4::from_array([a.get(), b.get(), c.get(), d.get()]);
+        let ahead = four(cx * t, cy * t, t, -far);
+        let along = |r: Real, u: Real, f: Real| four(r, -u, rl(0.0), rl(0.0)) + ahead * f64x4::splat(f.get());
+        let t = 1.0 - t;
+        let at = [wide(*o), along(r.x, u.x, f.x), along(r.y, u.y, f.y), along(r.z, u.z, f.z), four(cx * t, cy * t, t, rl(1.0))];
+        View { o: *o, f: *f, r: *r, u: *u, far, w, h, reach: rl(1e300), at }
     }
 
     /// The ray through a point of the picture, 1 m ahead long.
@@ -137,7 +137,7 @@ impl View {
     fn map(o: &V3, f: &V3, size: Real, n: usize, deep: Real) -> View {
         let (r, u) = onb(*f);
         let k = n.f() * rl(0.5) / size;
-        View { o: *o, f: *f, r: r.mul(k), u: u.mul(k), far: if deep > rl(0.0) { 1.0 / deep } else { deep }, w: n, h: n, reach: rl(1e300), at: [f64x4::splat(0.0); 5] }.flat()
+        View::new(o, f, &r.mul(k), &u.mul(k), if deep > rl(0.0) { 1.0 / deep } else { deep }, n, n)
     }
 }
 
@@ -533,40 +533,41 @@ impl<'a> Stage<'a> {
     /// behind.
     #[inline(never)]
     fn sheet(&self, v: &View, (y0, y1): (usize, usize), per: usize, list: &Vec<u32>, kinds: u8, d: Vec<f32>, limit: &[f32]) -> Rows {
-        // Room for whole lanes.
+        // Room for whole lanes, and for what is in the maps of the lamps none.
         let w = v.w.wrapping_add(7) / 8 * 8;
         let n = w.wrapping_mul(y1.wrapping_sub(y0)).wrapping_mul(per);
-        let mut s = Sheet { w, y0, y1, per, d: if d.is_empty() { blank(n) } else { d }, id: blank(n), limit, a: v3(rl(y0.f()), rl(y1.f()), rl(w.f())) };
+        let mut s = Sheet { w, y0, y1, per, d: if d.is_empty() { blank(n) } else { d }, id: blank(if kinds == SOLID { 0 } else { n }), limit, a: v3(rl(y0.f()), rl(y1.f()), rl(w.f())) };
         let z = vf(0.0, 0.0, 1.0);
         if let (Some(g), true) = (self.c.ground, kinds >= 8) {
             s.fill(&[z, z, z, v.plane(&z.mul(g.0), &z)], V3::zero(), V3::splat(rl(1e6)), GROUND);
         }
         let (cx, side) = (if v.far > rl(0.0) { rl(0.0) } else { v.mid().0 }, rl(v.w.f()));
         let much = (cx * cx + v.r.len2()).sqrt();
-        for (k, list) in list.chunks(32).enumerate() {
-            if let (Some((mid, r)), 1) = (self.balls.get(k), per) {
+        let mut k = 0;
+        while let Some(i) = list.get(k) {
+            if let (Some((mid, r)), true) = (self.balls.get(k / 32), k % 32 == 0 && per == 1) {
                 let [x, y, off, _] = seen(&v.at, *mid).to_array();
-                let (x, y, off) = (rl(x), rl(y), rl(off));
-                if fmin(fmin(x, y), off * side - fmax(x, y)) + much * *r <= rl(0.0) || off + *r <= rl(0.0) || off - *r > v.reach {
+                let (off, by) = (rl(off), much * *r);
+                if [rl(x), rl(y), off * side - x, off * side - y].iter().any(|e| *e + by <= rl(0.0)) || off + *r <= rl(0.0) || off - *r > v.reach {
+                    k = k.wrapping_add(32);
                     continue;
                 }
             }
-            for i in list {
-                let (t, m, id) = self.part(*i);
-                if *self.kind.at(m) & kinds == 0 {
-                    continue;
-                }
-                let q = t.p0.add(t.e1);
-                let mut c = [t.p0, q, t.p0.add(t.e2)];
-                if id >= HAIR {
-                    // It turns its flat side here.
-                    let side = t.e1.cross(if v.far > rl(0.0) { v.f } else { t.p0.sub(v.o) }).norm_in();
-                    let (a, b) = (side.mul(t.e2.x), side.mul(t.e2.x + t.e2.y));
-                    c = [t.p0.sub(a), t.p0.add(a), q.sub(b)];
-                    s.tri(v, &[c[1], q.add(b), c[2]], id);
-                }
-                s.tri(v, &c, id);
+            k = k.wrapping_add(1);
+            let (t, m, id) = self.part(*i);
+            if *self.kind.at(m) & kinds == 0 {
+                continue;
             }
+            let q = t.p0.add(t.e1);
+            let mut c = [t.p0, q, t.p0.add(t.e2)];
+            if id >= HAIR {
+                // It turns its flat side here.
+                let side = t.e1.cross(if v.far > rl(0.0) { v.f } else { t.p0.sub(v.o) }).norm_in();
+                let (a, b) = (side.mul(t.e2.x), side.mul(t.e2.x + t.e2.y));
+                c = [t.p0.sub(a), t.p0.add(a), q.sub(b)];
+                s.tri(v, &[c[1], q.add(b), c[2]], id);
+            }
+            s.tri(v, &c, id);
         }
         let mut out = one(s.d);
         out.put(s.id);
@@ -578,7 +579,6 @@ impl<'a> Stage<'a> {
     fn sort(&mut self) -> Vec<Vec<u32>> {
         let v = self.v;
         let mut out = lists(v.h.wrapping_add(BAND - 1) / BAND);
-        let (mut a4, mut b4) = (V3::splat(rl(1e300)), V3::splat(rl(-1e300)));
         let mut q = [V3::zero(); 4];
         for i in 0..self.c.bvh.tris.len().wrapping_add(self.c.hair.tris.len()).u32_in() {
             let (t, m, id) = self.part(i);
@@ -588,6 +588,7 @@ impl<'a> Stage<'a> {
             let mid = t.p0.mul(rl(3.0)).add(t.e1).add(t.e2).mul(much);
             let at = [t.p0, t.p0.add(t.e1), last];
             let (lo, hi) = shape(&v.at, &at, &mut q);
+            let thick = r;
             let r = r * v.u.len() / fmax(lo.z, rl(1e-3));
             let (a, end) = (lo.y - r, if hi.z > rl(0.0) { hi.y + r } else { rl(0.0) });
             for (k, x) in [v3(by, much, rl(0.0)), mid].iter().enumerate() {
@@ -596,13 +597,14 @@ impl<'a> Stage<'a> {
                 *b = b.add(*x);
             }
             if *self.kind.at(m) == SOLID {
-                self.solid.put(i);
-                for p in at {
-                    (a4, b4) = (a4.min(p.sub(V3::splat(r))), b4.max(p.add(V3::splat(r))));
-                }
                 if self.solid.len() % 32 == 0 {
-                    self.balls.put((a4.add(b4).mul(rl(0.5)), a4.to(b4) * 0.5));
-                    (a4, b4) = (V3::splat(rl(1e300)), V3::splat(rl(-1e300)));
+                    self.balls.put((at[0], rl(0.0)));
+                }
+                self.solid.put(i);
+                if let Some((mid, size)) = self.balls.last_mut() {
+                    for k in 0..few(3) {
+                        *size = fmax(*size, at[k % 3].to(*mid) + thick);
+                    }
                 }
             }
             if end > rl(0.0) {
@@ -787,17 +789,14 @@ impl<'a> Stage<'a> {
         let (x, y) = (x.floor() * k, y.floor() * k);
         let (i, j) = (x.to_usize(), y.to_usize());
         // Of what is not there all is 0.
-        let of = [0, 1, 2, 3].map(|k| {
-            let from = i.wrapping_add(k % 2).wrapping_mul(step).wrapping_mul(64);
-            self.net.get(j.wrapping_add(k / 2).wrapping_mul(step)).and_then(|row| row.get(from..from.wrapping_add(64))).unwrap_or(&[])
-        });
+        let of = [0, 1, 2, 3].map(|k| (self.net.get(j.wrapping_add(k / 2).wrapping_mul(step)).map_or(&[][..], |row| &row[..]), i.wrapping_add(k % 2).wrapping_mul(step).wrapping_mul(64)));
         let mut w = [rl(0.0); 4];
         let mut sum = rl(1e-9);
         for k in 0..few(4) {
-            let q = of[k % 4];
+            let (q, from) = of[k % 4];
             let share = |a: usize, b: Real| 1.0 - (a.f() - b).abs();
-            let near = part(1.0 - times(get(q, AT) - p4, g4).abs() / (d * 0.02));
-            let same = part(times(get(q, 0), n4) * 4.0 - 3.0);
+            let near = part(1.0 - times(get(q, from.wrapping_add(AT)) - p4, g4).abs() / (d * 0.02));
+            let same = part(times(get(q, from), n4) * 4.0 - 3.0);
             w[k % 4] = (share(i.wrapping_add(k % 2), x) * share(j.wrapping_add(k / 2), y) + 1e-3) * near * same;
             sum += w[k % 4];
         }
@@ -811,7 +810,7 @@ impl<'a> Stage<'a> {
             let (mut lo, mut hi) = (f32x8::splat(1.0), all);
             for k in 0..few(4) {
                 if w[k % 4] > rl(0.0) {
-                    let q = load(of[k % 4], b.wrapping_mul(8));
+                    let q = load(of[k % 4].0, of[k % 4].1.wrapping_add(b.wrapping_mul(8)));
                     all = all + q * much[k % 4];
                     lo = q.simd_lt(lo).select(q, lo);
                     hi = q.simd_gt(hi).select(q, hi);
@@ -879,13 +878,15 @@ impl<'a> Stage<'a> {
     /// Row j of the net for a picture of `of`: each second point both ways if there is none yet, then the rest too.
     fn knots(&self, of: &Rows, j: usize) -> Vec<f32> {
         let v = &self.v;
-        let mut row = blank(v.w.over(GRID).wrapping_add(5).wrapping_mul(64));
+        let mut row = match self.net.get(j) {
+            Some(had) => same(had),
+            None => blank(v.w.over(GRID).wrapping_add(5).wrapping_mul(64)),
+        };
         for (i, to) in row.chunks_exact_mut(64).enumerate() {
             let (x, y) = (i.wrapping_mul(GRID).min(v.w.wrapping_sub(1)), j.wrapping_mul(GRID).min(v.h.wrapping_sub(1)));
             let id = self.id(of, x, y, 0);
-            if let (Some(had), true) = (self.net.get(j), (i | j) % self.step.max(1) == 0) {
-                to.copy_from_slice(had.span(i.wrapping_mul(64), i.wrapping_mul(64).wrapping_add(64)));
-            } else if id > 0 && (i | j) % (self.step / 2).max(1) == 0 {
+            // The first time each fourth, then each second between and then the rest.
+            if id > 0 && (i | j) % self.step.max(1) == if self.net.is_empty() { 0 } else { self.step / 2 } {
                 let (x, y) = (rl(x.f()) + 0.5, rl(y.f()) + 0.5);
                 let (d, t, f) = self.hit(v, x, y, id);
                 if let Ok(a) = to.try_into() {
@@ -1226,11 +1227,12 @@ impl<'a> Stage<'a> {
             None => blank(w.wrapping_mul(if clear { 13 } else { 4 }).wrapping_add(7)),
         };
         for x in 0..w {
-            let mut ids = [0; PER];
+            let (mut ids, mut whole) = ([0; PER], true);
             for k in 0..few(PER) {
                 ids[k % PER] = self.id(of, x, y, k);
+                whole = whole && ids[k % PER] == ids[0];
             }
-            let whole = ids == [ids[0]; PER] && self.alike(ids[0], ids[0]);
+            let whole = whole && self.alike(ids[0], ids[0]);
             let zero = f32x4::splat(0.0);
             let (mut l, mut cover) = (zero, rl(0.0));
             // Each thing once, in the middle of the points that it has.
@@ -1363,9 +1365,8 @@ impl<'a> Stage<'a> {
             k = k * 0.8;
         }
         let snap = |a: Real, b: Real| ((a + b) * 0.5 / (k * 16.0) + 0.5).floor() * (k * 16.0);
-        v.o = v.o.on(&v.r, snap(a.x, b.x) / v.r.dot(v.r)).on(&v.u, snap(a.y, b.y) / v.u.dot(v.u));
-        (v.r, v.u) = (v.r.mul(1.0 / k), v.u.mul(1.0 / k));
-        *v = v.flat();
+        let o = v.o.on(&v.r, snap(a.x, b.x) / v.r.dot(v.r)).on(&v.u, snap(a.y, b.y) / v.u.dot(v.u));
+        *v = View::new(&o, &v.f, &v.r.mul(1.0 / k), &v.u.mul(1.0 / k), v.far, v.w, v.h);
         false
     }
 
@@ -1490,7 +1491,7 @@ impl<'a> Stage<'a> {
             self.light(&layer, threads);
         }
         swap(&mut self.net, Vec::new());
-        for step in [8, 4, 2] {
+        for step in [4, 4, 2] {
             self.step = step;
             let net = par_rows(self.v.h.over(GRID).wrapping_add(5), 1, threads, &Work::Draw(self, Job::Net(&layer)));
             swap(&mut self.net, net);
@@ -1518,7 +1519,7 @@ pub fn draw(c: &Ctx, cam: &Cam, w: usize, h: usize, lo: V3, hi: V3, threads: usi
     let k = rl(h.f()) * 0.5 / if cam.ortho { cam.ortho_h } else { cam.tan_half };
     let (mid, ball) = (lo.add(hi).mul(rl(0.5)), hi.to(lo) * 0.5 + 1e-3);
     let far = if cam.ortho { 0.25 / (mid.to(cam.pos) + ball) } else { rl(0.0) };
-    let v = View { o: cam.pos, f: cam.fwd, r: cam.right.mul(k), u: cam.up.mul(k), far, w, h, reach: rl(1e300), at: [f64x4::splat(0.0); 5] }.flat();
+    let v = View::new(&cam.pos, &cam.fwd, &cam.right.mul(k), &cam.up.mul(k), far, w, h);
     let (mut kind, mut clear) = (Vec::new(), false);
     for m in c.mats {
         let thin = m.alpha < rl(1.0) || m.transmission > rl(0.0) && m.metallic < rl(1.0);
