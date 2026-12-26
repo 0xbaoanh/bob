@@ -15,9 +15,9 @@ Bob 1.3.2
 - **Batches:** two names of one file can no longer overwrite each other, also on drives that ignore upper and lower case. MCP refuses such script names before anything is written.
 - **MCP:** a part called `a_tip` before `a_0` no longer breaks the report.
 - **Live preview:** it says so when no port is free, and the same script started from another folder is a preview of its own.
-- **GLB tools:** faster, right tile sizes for scenes in millimetres, and a file that was cut short is refused. Wide textures keep their proportions.
+- **GLB tools:** faster, right tile sizes for scenes in millimetres, and a file that was cut short is refused. Wide textures keep their proportions. `glb_shapes.py` makes shapes of parts that move by a pivot, a group or `inst()`.
 - **Color converter:** quoted text, piped alpha values and named arguments are handled correctly.
-- **OptiX tool:** scenes with pivots load.
+- **OptiX tool:** scenes with pivots load, and rounded edges stay round where two parts touch.
 
 Thanks to sangcodex, YichengQiao, Adam Hamilton and jzeng151 for fixes and reports.
 
