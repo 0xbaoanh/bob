@@ -420,6 +420,23 @@ camera((0,-4,0), (0,0,0), fov=40)
             self.assertGreater(high - low, 20, (look, light))
             self.assertTrue(low + 3 < red[2] < high - 3, (look, light, red))
 
+    def test_what_goes_over_a_part_that_stands_still_is_blurred(self):
+        # Another picture, other UVs, and a pattern that grows: the points of the part stay where they are.
+        chunk = lambda k, x: struct.pack(">I", len(x)) + k + x + struct.pack(">I", zlib.crc32(k + x))
+        png = lambda row: b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", len(row), 1, 8, 0, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"\0" + row)) + chunk(b"IEND", b"")
+        with TemporaryDirectory() as d:
+            for name, row in (("dark", b"\x08" * 8), ("light", b"\xff" * 8), ("both", b"\x08" * 32 + b"\xff" * 32)):
+                (Path(d) / (name + ".png")).write_bytes(png(row))
+            for name, u in (("left", 0.1), ("right", 0.6)):
+                (Path(d) / (name + ".obj")).write_text("v -1 0 -1\nv 1 0 -1\nv 1 0 1\nv -1 0 1\nvt %g 0\nvt %g 0\nvt %g 1\nvt %g 1\nf 1/1 2/2 3/3 4/4\n" % (u, u + 0.3, u + 0.3, u))
+            for what, first, then in (('box(2,0.1,2) | mat(texture=%s)', '"d/dark.png"', '"d/light.png"'), ('load(%s) | mat(texture="d/both.png")', '"d/left.obj"', '"d/right.obj"'), ('box(2,0.1,2) | move(0.3,0,0.3) | mat(color=(1,1,1), color2=(0,0,0), shader="checker", scale=%s)', "0.4", "2")):
+                seen = []
+                for k in (first, then, "(%s if t > 0.02 else %s)" % (then, first)):
+                    run(("p = %s\nworld(color=(0.6,0.6,0.6))\ncamera((0,-4,0), (0,0,0))\nrender(size=(24,24), spp=32, fps=10, frames=2, shutter=0.5, ground=false, tonemap=none, threads=1)\n" % (what % k)).replace('"d/', '"%s/' % d), "--render", Path(d) / "a.y4m")
+                    seen.append((Path(d) / "a.y4m").read_bytes().split(b"FRAME\n")[1][:24 * 24])
+                far = [sum(abs(x - y) for x, y in zip(s, seen[2])) for s in seen[:2]]
+                self.assertGreater(min(far), 24 * 24 * 3, (what, far))
+
     def test_edges_of_what_moves_are_soft(self):
         soft = lambda row: sum(min(row) + 25 < v < max(row) - 25 for v in row)
         for tex in ("", "yes"):

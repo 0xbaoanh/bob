@@ -3530,38 +3530,59 @@ fn reach(tris: &Vec<Tri>, c: V3, n: V3) -> Real {
     out
 }
 
-/// Whether two colours differ by more than a tenth or so.
+/// Mixes `look` into `h`, to about a tenth, and what is in `of` as it is.
 #[inline(never)]
-fn unlike(a: V3, b: V3) -> bool {
-    a.sub(b).len2() > 0.003 * a.add(b).len2()
+fn tally(h: &mut u64, look: V3, of: &[V3]) {
+    let c = look.mul(rl(1.1e15));
+    *h = crate::rig::mix(*h, c.sub(c.sub(look)));
+    for v in of {
+        calm();
+        *h = crate::rig::mix(*h, *v);
+    }
+}
+
+/// A number for what a scene has but where its parts and its camera are.
+#[inline(never)]
+fn tells(s: &Scene) -> u64 {
+    let (mut h, w) = (0, &s.world);
+    tally(&mut h, w.top.add(w.horizon).mul(w.strength).add(w.sun_color.mul(w.sun_strength)), &[w.sun_dir.add(V3::splat(w.hdri_rot))]);
+    for l in &s.lights {
+        tally(&mut h, l.color.mul(l.power), &[l.pos, l.dir]);
+    }
+    for t in &s.tex {
+        // The names of pictures.
+        for b in t.bytes() {
+            calm();
+            h = crate::rig::mix(h, V3::splat(rl(f64::from(b))));
+        }
+    }
+    for (_, p) in &s.parts {
+        let m = &p.mat;
+        tally(&mut h, m.color.add(m.color2).add(V3::splat(m.alpha)).add(m.emissive.mul(m.emission_strength)), &[v3(m.shader_scale, m.snow + m.lit, m.tscale + p.verts.len().f64())]);
+        tally(&mut h, V3::zero(), m.uv());
+    }
+    h
 }
 
 /// The square of the way that a point goes on the picture, from p for the camera `c` to q for `d`. What stands still counts
-/// where it is seen, or if it `shows`.
+/// where it is seen.
 #[inline(never)]
-fn between(c: &Cam, d: &Cam, p: V3, q: V3, aspect: Real, shows: bool) -> Real {
+fn between(c: &Cam, d: &Cam, p: V3, q: V3, aspect: Real) -> Real {
     let v = c.see(wide(p.sub(c.pos)), rl(1.0));
     let u = v.sub(d.see(wide(q.sub(d.pos)), rl(1.0)));
-    if shows || p != q || v.z < rl(1e3) && v.x.abs() < 1.2 * aspect && v.y.abs() < rl(1.2) { u.x * u.x + u.y * u.y } else { rl(0.0) }
+    if p != q || v.x.abs() < 1.2 * aspect && v.y.abs() < rl(1.2) { u.x * u.x + u.y * u.y } else { rl(0.0) }
 }
 
 /// How far, in pixels, what a picture shows goes on it from the scene `a` to the scene `b`, which are alike but for
 /// their time; more than 1e4 if that cannot be told.
 #[inline(never)]
 pub fn travel(a: &Scene, b: &Scene, held: &Held) -> Real {
-    let (rs, v, z) = (&a.render, &a.world, &b.world);
-    // What moves by itself, or lights that go on, off or elsewhere; or it is not known yet where the camera is.
-    let mut much = held.hi.x < held.lo.x && !a.camera.set || a.parts.len() != b.parts.len() || a.lights.len() != b.lights.len() || a.air.much + a.air.wind.len2() > rl(0.0);
-    let mut far = v.sun_dir.sub(z.sun_dir).len2() + (v.hdri_rot - z.hdri_rot).abs();
-    for (p, q) in a.lights.iter().zip(b.lights.iter()) {
-        calm();
-        far = far + p.pos.sub(q.pos).len2() + p.dir.sub(q.dir).len2();
-        much |= unlike(p.color.mul(p.power), q.color.mul(q.power));
+    // What moves by itself, or looks or lights that change; or it is not known yet where the camera is.
+    if held.hi.x < held.lo.x && !a.camera.set || a.air.much + a.air.wind.len2() > rl(0.0) || tells(a) != tells(b) {
+        return rl(1e9);
     }
-    let sky = |w: &World| w.top.add(w.horizon).mul(w.strength).add(w.sun_color.mul(w.sun_strength));
-    much |= unlike(sky(v), sky(z));
-    let shows = |m: &Material| m.color.add(V3::splat(rl(0.1))).mul(m.alpha).add(m.emissive.mul(m.emission_strength));
-    let (w, h) = (rl(rs.width.max(8).f64()), rl(rs.height.max(8).f64()));
+    let rs = &a.render;
+    let (w, h) = (rl(rs.width.f64()), rl(rs.height.f64()));
     let none = Vec::new();
     let (c, d) = (frame_camera(a, &none, held.lo, held.hi, w / h), frame_camera(b, &none, held.lo, held.hi, w / h));
     let mut most = rl(0.0);
@@ -3572,16 +3593,15 @@ pub fn travel(a: &Scene, b: &Scene, held: &Held) -> Real {
         // The ground in the corners, and as near what may be above it.
         let p = c.floor(rl(if i & 1 == 0 { -1.0 } else { 1.0 }), rl(if i < 2 { -1.0 } else { 1.0 }), w / h, held.lo.z, &mut t);
         i = i.up();
-        most = fmax(most, between(&c, &d, p, p, w / h, true));
+        most = fmax(most, between(&c, &d, p, p, w / h));
     }
     for ((_, p), (_, q)) in a.parts.iter().zip(b.parts.iter()) {
-        much |= p.verts.len() != q.verts.len() || unlike(shows(&p.mat), shows(&q.mat));
         for (u, v) in p.verts.iter().zip(q.verts.iter()) {
             calm();
-            most = fmax(most, between(&c, &d, *u, *v, w / h, false));
+            most = fmax(most, between(&c, &d, *u, *v, w / h));
         }
     }
-    if much || far > rl(0.0) { rl(1e9) } else { most.sqrt() * h * 0.5 }
+    most.sqrt() * h * 0.5
 }
 
 #[inline(never)]
@@ -3970,10 +3990,11 @@ fn lack(t: &Rows, w: usize, some: usize, spp: usize, exp: Real, y: usize) -> Vec
     out
 }
 
-/// The rows in two passes: the first, of four samples or about a seventh, tells how many each pixel gets in the second
-/// and what light there is in many places (`Ctx::light`). Where that saves much, some are left out.
-fn two_passes(ctx: &mut Ctx, cam: &Cam, seed: u64, w: usize, h: usize, spp: usize, aspect: Real, threads: usize) -> Rows {
-    let some = (spp.plus(10) / 7).max(SOME);
+/// The rows in two passes: the first, of four samples or, in a still, about a seventh, tells how many each pixel gets
+/// in the second and what light there is in many places (`Ctx::light`). Where that saves much, some are left out.
+fn two_passes(ctx: &mut Ctx, cam: &Cam, seed: u64, w: usize, h: usize, spp: usize, aspect: Real, threads: usize, film: bool) -> Rows {
+    // A film gets a little less: its pictures share what is left of the noise.
+    let (some, spp) = if film { (SOME, spp.minus(spp.max(10).minus(10) / 5)) } else { ((spp.plus(10) / 7).max(SOME), spp) };
     let n = (1usize << 17).times(3);
     ctx.spots = room(n);
     for _ in 0..n {
@@ -4525,7 +4546,7 @@ pub fn render(sc: &Scene, parts: &Vec<&Mesh>, clock: &(dyn Fn(std::time::Instant
         let cam_ref = &cam;
         let seed = sc.render.seed.wrapping_add((moment as u64).wrapping_mul(0x5851_F42D_4C95_7F2D));
         let traced = if ctx.exp > rl(0.0) && spp > SOME && !ctx.part && ctx.fall.is_empty() {
-            two_passes(&mut ctx, cam_ref, seed, w, h, spp, aspect, threads)
+            two_passes(&mut ctx, cam_ref, seed, w, h, spp, aspect, threads, rs.frames > rl(1.0))
         } else {
             trace_rows(&ctx, cam_ref, seed, w, h, spp, aspect, threads, None, rl(0.0))
         };
