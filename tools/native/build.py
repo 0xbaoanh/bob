@@ -31,7 +31,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 OUT = ROOT / "target"
 sys.path.insert(0, str(HERE.parent / "metal"))
-from compat import translate  # noqa: E402
+from compat import PLACE, translate  # noqa: E402
 
 TARGETS = {
     "windows": ("x86_64-pc-windows-gnu", "bob-windows-x86_64.exe"),
@@ -70,12 +70,6 @@ def edit(path, *changes):
     path.write_text(s, encoding="utf-8", newline="\n")
 
 
-PLACE = """    use std::os::unix::fs::MetadataExt;
-    let stat = std::fs::metadata(path).map_or(vec![], |m| [m.dev(), m.ino()].map(u64::to_ne_bytes).concat());
-    let there = !stat.is_empty();
-"""
-
-
 def host(work):
     """Ties host.rs into the translated modules, for this build and those in ../gpu and ../metal."""
     shutil.copy(HERE / "host.rs", work)
@@ -86,11 +80,6 @@ def host(work):
         Ok(n) => n.get(),
         Err(_) => 4,
     }""", "crate::host::cores()"))
-    # rustc has no such call: its own way to ask for the disk and the number of a file.
-    s = (work / "cli.rs").read_text(encoding="utf-8")
-    start = s.index("    use std::os::{fd::AsRawFd, linux::fstat")
-    end = s.index("    let name = if there {")
-    edit(work / "cli.rs", (s[start:end], PLACE))
     edit(work / "render.rs", ("spawn_scoped(scope, move || f())", "spawn_scoped(scope, move || {\n                crate::host::place();\n                f()\n            })"))
 
 
