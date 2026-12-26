@@ -300,7 +300,7 @@ impl Sheet<'_> {
 #[inline(never)]
 fn small(d: &Vec<f32>, w: usize) -> Vec<f32> {
     let n = w / 4;
-    let mut out = filled(if n < 32 { 0 } else { n.wrapping_mul(n) }, 0.0f32);
+    let mut out = blank(if n < 32 { 0 } else { n.wrapping_mul(n) });
     for (i, e) in out.iter_mut().enumerate() {
         let from = (i / n.max(1)).wrapping_mul(w).wrapping_add(i % n.max(1)).wrapping_mul(4);
         let mut m = f32x4::splat(0.0);
@@ -384,10 +384,20 @@ const OFF: usize = 14;
 const FREE: usize = 16;
 const LIT: usize = FREE + WAYS;
 
+/// n times 0, by a loop that the compiler may widen.
+#[inline(never)]
+fn blank(n: usize) -> Vec<f32> {
+    let mut out = room(n);
+    for _ in 0..n {
+        let _ = out.push_within_capacity(0.0);
+    }
+    out
+}
+
 /// A copy, but for the last 7.
 #[inline(never)]
 fn same(a: &Vec<f32>) -> Vec<f32> {
-    let mut out = filled(a.len(), 0.0f32);
+    let mut out = blank(a.len());
     let mut i = 0;
     while i < a.len() {
         store(&mut out, i, load(a, i));
@@ -525,7 +535,7 @@ impl<'a> Stage<'a> {
         // Room for whole lanes.
         let w = v.w.wrapping_add(7) / 8 * 8;
         let n = w.wrapping_mul(y1.wrapping_sub(y0)).wrapping_mul(per);
-        let mut s = Sheet { w, y0, y1, per, d: if d.is_empty() { filled(n, 0.0f32) } else { d }, id: filled(n, 0.0f32), limit, a: v3(rl(y0.f()), rl(y1.f()), rl(w.f())) };
+        let mut s = Sheet { w, y0, y1, per, d: if d.is_empty() { blank(n) } else { d }, id: blank(n), limit, a: v3(rl(y0.f()), rl(y1.f()), rl(w.f())) };
         let z = vf(0.0, 0.0, 1.0);
         if let (Some(g), true) = (self.c.ground, kinds >= 8) {
             s.fill(&[z, z, z, v.plane(&z.mul(g.0), &z)], V3::zero(), V3::splat(rl(1e6)), GROUND);
@@ -854,7 +864,7 @@ impl<'a> Stage<'a> {
     /// Row j of the net for a picture of `of`.
     fn knots(&self, of: &Rows, j: usize) -> Vec<f32> {
         let v = &self.v;
-        let mut row = filled(v.w.over(GRID).wrapping_add(5).wrapping_mul(64), 0.0f32);
+        let mut row = blank(v.w.over(GRID).wrapping_add(5).wrapping_mul(64));
         for (i, to) in row.chunks_exact_mut(64).enumerate() {
             let (x, y) = (i.wrapping_mul(GRID).min(v.w.wrapping_sub(1)), j.wrapping_mul(GRID).min(v.h.wrapping_sub(1)));
             let id = self.id(of, x, y, 0);
@@ -873,7 +883,7 @@ impl<'a> Stage<'a> {
     /// of the light on it comes from other such things.
     #[inline(never)]
     fn spot(&self, sides: &[View], ids: &[Vec<f32>], i: usize) -> Vec<f32> {
-        let mut row = filled(12, 0.0f32);
+        let mut row = blank(12);
         let w = back(*self.dirs.at(i.wrapping_add(3 * WAYS)));
         for (k, v) in sides.iter().enumerate() {
             let p = v.place(&v.o.add(w));
@@ -1196,7 +1206,7 @@ impl<'a> Stage<'a> {
         let (w, clear) = (self.v.w, self.c.clear);
         let mut row = match under {
             Some(u) => same(u.1.at(y)),
-            None => filled(w.wrapping_mul(if clear { 13 } else { 4 }).wrapping_add(7), 0.0f32),
+            None => blank(w.wrapping_mul(if clear { 13 } else { 4 }).wrapping_add(7)),
         };
         for x in 0..w {
             let mut ids = [0; PER];
