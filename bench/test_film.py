@@ -1,7 +1,7 @@
 """The pictures of a film are as close to the truth as they were made to be.
 
-A film spreads its samples in another way than a single picture: some all over, then the others where there is
-noise. A fault there, such as places that get none, still gives a picture that looks fine."""
+Samples go some all over, then the others where there is noise. A fault there, such as places that get none, still
+gives a picture that looks fine."""
 import os
 from pathlib import Path
 import subprocess
@@ -36,9 +36,12 @@ class Film(unittest.TestCase):
     def test_a_film_is_no_worse_than_single_pictures(self):
         true, = self.frames(300, 1)
         far = lambda p: (sum((x - y) ** 2 for x, y in zip(p, true)) / len(true)) ** 0.5
-        for spp, most in ((8, 0.98), (16, 1.08)):
+        films = []
+        for spp in (8, 16):
             one, film = far(self.frames(spp, 1)[0]), far(self.frames(spp, 2)[1])
-            self.assertLess(film, one * most)
+            self.assertLessEqual(film, one)
+            films.append(film)
+        self.assertLess(films[1], films[0] * 0.9)
 
     def test_threads_change_nothing(self):
         self.assertEqual(self.frames(8, 6, 1), self.frames(8, 6, 3))
