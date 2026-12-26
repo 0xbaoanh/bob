@@ -741,6 +741,7 @@ impl Mesh {
         tri_volume(&vs, &ts)
     }
 
+    #[inline(never)]
     pub fn area(&self) -> Real {
         let (vs, ts) = self.tri_mesh();
         tri_area(&vs, &ts)

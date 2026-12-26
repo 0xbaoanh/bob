@@ -870,7 +870,7 @@ pub struct Held {
     pub alone: Real,
     /// How many threads render a picture, if not 0.
     pub threads: usize,
-    /// If not 0, about how many strands to give for a file, in place of a picture.
+    /// If not 0, how many strands to a unit of area are made for a file, in place of a picture.
     pub strands: Real,
 }
 
@@ -4333,7 +4333,7 @@ fn fur(m: &mut Material, a: &Args) {
     }
     if c.num[7] == rl(1.0) {
         // export=true
-        c.num[7] = rl(10000.0);
+        c.num[7] = rl(20000.0);
     }
     m.set_fur(c);
 }

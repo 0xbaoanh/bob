@@ -147,7 +147,8 @@ _arm = cyl(0.03, 0.2, z0=0, segs=16) | remesh(0.012) | mat("coat", color=(0.8,0.
         n = int(told.split(" strands of its fur")[0].split()[-1])
         self.assertAlmostEqual(n, 400, delta=60)
         self.assertIn(f"go into the file, {count} triangles", told)
-        self.assertGreaterEqual(count, 16 * n)
+        self.assertGreaterEqual(count, 10 * n)
+        self.assertLessEqual(count, 18 * n)
         # The formats for solids take them too.
         with TemporaryDirectory() as d:
             for kind in ("stl", "3mf", "step", "usda"):

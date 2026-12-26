@@ -222,8 +222,8 @@ More scenes are in [examples/](examples).
 - **UVs:** `unwrap()` lays a part flat for picture textures; the GLB carries the UVs.
 - **Fur and grass:** `part | fur(length=, density=, curl=)` grows strands when the picture is made: coats, grass,
   carpet or plush. They follow poses and bend in the `wind()`. Files have the bare part, unless `fur(export=true)`
-  puts about 10,000 of the strands in (`export=N` for another number), thicker, as closed tubes in up to eight colours:
-  about 5 MB in a GLB. In a GLB they are part of the mesh and move with its bones. For a print they are mostly too thin.
+  puts about 20,000 of the strands in (`export=N` for another number), thicker, as closed tubes in up to eight colours:
+  6 to 7 MB in a GLB. In a GLB they are part of the mesh and move with its bones. For a print they are mostly too thin.
 - **Weather:** `snow()`, `rain()` (it wets what faces up, with puddles) and `fog()` in real sizes and speeds,
   lit by the lamps and the sun of the scene, with halos and beams. Fur and weather render on the CPU.
 - **Buildings:** `mat("windows")` puts rooms and lamps behind the glass, and `grime=` ages brick and concrete.

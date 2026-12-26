@@ -59,20 +59,20 @@
          return Err(m!("nothing to render: the script makes no part, or only empty ones (names that start with _ are not parts)").fail());
      }
      let start = std::time::Instant::now();
--    let img = render::render(sc, &all, clock(), start, sum, moment, last, held, &mut (Vec::new(), Vec::new()));
-+    let img = render::render(sc, &all, o.metal, clock(), start, sum, moment, last, held, &mut (Vec::new(), Vec::new())).map_err(fail)?;
+-    let img = render::render(sc, &all, clock(), start, sum, moment, last, held, &mut Vec::new());
++    let img = render::render(sc, &all, o.metal, clock(), start, sum, moment, last, held, &mut Vec::new()).map_err(fail)?;
      if empty {
          // An empty first moment does not set the camera or the exposure for a part that enters later.
          (held.hi, held.view, held.gain) = (V3::splat(rl(-1e300)), V3::zero(), rl(0.0));
-@@ -1022,7 +1041,7 @@
+@@ -1028,7 +1047,7 @@
          let mut one: Vec<&Mesh> = Vec::new();
          one.put(&rest);
-         let mut hair = (Vec::new(), Vec::new());
--        let _ = render::render(sc, &one, clock(), std::time::Instant::now(), &mut Vec::new(), 0, true, &mut held, &mut hair);
-+        let _ = render::render(sc, &one, false, clock(), std::time::Instant::now(), &mut Vec::new(), 0, true, &mut held, &mut hair).map_err(fail)?;
-         let (looks, roots) = coat::looks(&hair);
+         let mut hair = Vec::new();
+-        let _ = render::render(sc, &one, clock(), start, &mut sum, 0, true, held, &mut hair);
++        let _ = render::render(sc, &one, false, clock(), start, &mut sum, 0, true, held, &mut hair).map_err(fail)?;
+         free!(one);
+         let mut looks = coat::looks(&hair);
          let (mut n, mut k) = (0usize, 0);
-         while k < looks.len() {
 @@ -1675,17 +1694,22 @@
              }
              cmd_run(o)
@@ -119,8 +119,8 @@
 +    // The CPU adds up the moments of motion blur.
 +    let metal = metal && last && moment == 0 && !sc.render.fast;
      let rs = &sc.render;
-     let hairs = held.strands > rl(0.0);
-     let w = if rs.width < 8 || hairs { 8 } else { rs.width };
+     let w = if rs.width < 8 { 8 } else { rs.width };
+     let h = if rs.height < 8 { 8 } else { rs.height };
 @@ -4143,6 +4148,9 @@
          let bent = !unbent.is_empty();
          let vs = if bent { &unbent } else { &m.verts };
