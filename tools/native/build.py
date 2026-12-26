@@ -70,6 +70,12 @@ def edit(path, *changes):
     path.write_text(s, encoding="utf-8", newline="\n")
 
 
+PLACE = """    use std::os::unix::fs::MetadataExt;
+    let stat = std::fs::metadata(path).map_or(vec![], |m| [m.dev(), m.ino()].map(u64::to_ne_bytes).concat());
+    let there = !stat.is_empty();
+"""
+
+
 def host(work):
     """Ties host.rs into the translated modules, for this build and those in ../gpu and ../metal."""
     shutil.copy(HERE / "host.rs", work)
@@ -80,6 +86,11 @@ def host(work):
         Ok(n) => n.get(),
         Err(_) => 4,
     }""", "crate::host::cores()"))
+    # rustc has no such call: its own way to ask for the disk and the number of a file.
+    s = (work / "cli.rs").read_text(encoding="utf-8")
+    start = s.index("    use std::os::{fd::AsRawFd, linux::fstat")
+    end = s.index("    let name = if there {")
+    edit(work / "cli.rs", (s[start:end], PLACE))
     edit(work / "render.rs", ("spawn_scoped(scope, move || f())", "spawn_scoped(scope, move || {\n                crate::host::place();\n                f()\n            })"))
 
 
@@ -96,12 +107,9 @@ def windows(work):
          ("after(path, b'/')", "path.split(['/', '\\\\']).last().unwrap_or(\"\")"),
          ("for a in std::env::args() {", "for a in crate::host::args() {"),
          # Two spellings of a file that is there: its full path has the one on the disk.
-         ("""    use std::os::unix::fs::MetadataExt;
-    if let Ok(m) = std::fs::metadata(path) {
-        return m.dev().wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ m.ino();
-    }
-""", """    let full = std::fs::canonicalize(path).ok();
+         (PLACE, """    let full = std::fs::canonicalize(path).ok();
     let path = full.as_deref().and_then(|p| p.to_str()).unwrap_or(path);
+    let (there, stat) = (false, [0u8; 16]);
 """),
          ('memory("/proc/meminfo", "MemAvailable:")', "crate::host::memory().0"),
          ('memory("/proc/self/status", "VmHWM:")', "crate::host::memory().1"))
