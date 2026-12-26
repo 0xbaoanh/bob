@@ -355,8 +355,9 @@ pub struct Stage<'a> {
     dirs: Vec<f32x4>,
     /// What the sky looks like in small, out of focus, three times, and what stands about the camera.
     table: Vec<f32x4>,
-    /// For every GRID-th pixel what `around` gives.
+    /// For every GRID-th pixel what `around` gives, and which of these are used: each, or while it is made each second.
     net: Rows,
+    step: usize,
     /// How little of a lamp's light is not worth a look.
     dim: Real,
 }
@@ -769,9 +770,6 @@ impl<'a> Stage<'a> {
                 shut += (1.0 - free) * c / 8.0;
             }
         }
-        for (k, m) in self.lamps.iter().take(LAMPS).enumerate() {
-            *a.at_mut(LIT.wrapping_add(k)) = self.free(k, p, ng, m).to_f32();
-        }
         // Where things are all round, little light gets to them as well.
         let s = if self.table.len() > 4 * TABLE { part((0.95 - shut) * 6.0) } else { rl(1.0) };
         set(a, SKY, e * all(s) + hid * all(1.0 - 0.5 * shut * shut) + all(times(hid, all(rl(0.12))) * (1.0 - s)));
@@ -779,31 +777,41 @@ impl<'a> Stage<'a> {
     }
 
     /// The same from the points of the net about the pixel (x, y), where p faces n and is d off: from those that are
-    /// about in its plane and face about the same way. Where a lamp's shadow begins, how much it gives is -1. Whether
-    /// there are such points.
-    fn between(&self, x: Real, y: Real, p: &V3, n: &V3, ng: &V3, d: Real, a: &mut Near) -> bool {
+    /// about in its plane and face about the same way; how much is free of each way only for what shines. Where a
+    /// lamp's shadow begins, how much it gives is -1. Whether
+    /// there are such points, and if each second of the net is used, whether they have about the same.
+    fn between(&self, x: Real, y: Real, p: &V3, n: &V3, ng: &V3, d: Real, a: &mut Near, shine: bool) -> bool {
         let (p4, n4, g4) = (four(p), four(n), four(ng));
-        let (x, y) = (x.floor() * 0.25, y.floor() * 0.25);
+        let step = self.step;
+        let k = 0.25 / rl(step.f());
+        let (x, y) = (x.floor() * k, y.floor() * k);
         let (i, j) = (x.to_usize(), y.to_usize());
+        // Of what is not there all is 0.
+        let of = [0, 1, 2, 3].map(|k| {
+            let from = i.wrapping_add(k % 2).wrapping_mul(step).wrapping_mul(64);
+            self.net.get(j.wrapping_add(k / 2).wrapping_mul(step)).and_then(|row| row.get(from..from.wrapping_add(64))).unwrap_or(&[])
+        });
         let mut w = [rl(0.0); 4];
         let mut sum = rl(1e-9);
         for k in 0..few(4) {
-            if let Some(row) = self.net.get(j.wrapping_add(k / 2)) {
-                let from = i.wrapping_add(k % 2);
-                let share = |a: usize, b: Real| 1.0 - (a.f() - b).abs();
-                let near = part(1.0 - times(get(row, from.wrapping_mul(64).wrapping_add(AT)) - p4, g4).abs() / (d * 0.02));
-                let same = part(times(get(row, from.wrapping_mul(64)), n4) * 4.0 - 3.0);
-                w[k % 4] = (share(from, x) * share(j.wrapping_add(k / 2), y) + 1e-3) * near * same;
-                sum += w[k % 4];
-            }
+            let q = of[k % 4];
+            let share = |a: usize, b: Real| 1.0 - (a.f() - b).abs();
+            let near = part(1.0 - times(get(q, AT) - p4, g4).abs() / (d * 0.02));
+            let same = part(times(get(q, 0), n4) * 4.0 - 3.0);
+            w[k % 4] = (share(i.wrapping_add(k % 2), x) * share(j.wrapping_add(k / 2), y) + 1e-3) * near * same;
+            sum += w[k % 4];
         }
         let much = w.map(|w| f32x8::splat((w / sum).to_f32()));
-        for b in 0..few(if sum < rl(0.02) { 0 } else { 8 }) {
+        let mut ok = sum >= rl(if step > 1 { 0.9 } else { 0.02 });
+        for b in 0..few(if ok { 8 } else { 0 }) {
+            if !shine && b >= FREE / 8 && b < LIT / 8 {
+                continue;
+            }
             let mut all = f32x8::splat(0.0);
             let (mut lo, mut hi) = (f32x8::splat(1.0), all);
             for k in 0..few(4) {
                 if w[k % 4] > rl(0.0) {
-                    let q = load(self.net.at(j.wrapping_add(k / 2)), i.wrapping_add(k % 2).wrapping_mul(64).wrapping_add(b.wrapping_mul(8)));
+                    let q = load(of[k % 4], b.wrapping_mul(8));
                     all = all + q * much[k % 4];
                     lo = q.simd_lt(lo).select(q, lo);
                     hi = q.simd_gt(hi).select(q, hi);
@@ -812,18 +820,25 @@ impl<'a> Stage<'a> {
                     hi = f32x8::splat(1e6);
                 }
             }
+            ok = ok && !(step > 1 && b >= 2 && (hi - lo).simd_gt(f32x8::splat(0.2)).any());
             store(a, b.wrapping_mul(8), (hi - lo).simd_gt(f32x8::splat(if b >= 6 { 0.12 } else { 1e9 })).select(f32x8::splat(-1.0), all));
         }
-        sum >= rl(0.02)
+        ok
     }
 
     /// `around`, if there is one from the net, at the point (x, y) of s, which faces n and is seen along d. A strand
     /// faces the viewer.
     #[inline(never)]
-    fn near(&self, x: Real, y: Real, s: &Surf, n: &V3, d: &V3, t: Real, a: &mut Near) {
+    fn near(&self, x: Real, y: Real, s: &Surf, n: &V3, d: &V3, t: Real, a: &mut Near, shine: bool) {
         let (n1, g1) = if s.on.0 >= STRAND { (d.neg(), d.neg()) } else { (*n, s.ng) };
-        if !self.between(x, y, &s.p, &n1, &g1, t, a) {
+        let ok = self.between(x, y, &s.p, &n1, &g1, t, a, shine);
+        if !ok {
             self.around(&s.p, &n1, &g1, a);
+        }
+        if !ok || self.step > 1 {
+            for (k, m) in self.lamps.iter().take(LAMPS).enumerate() {
+                *a.at_mut(LIT.wrapping_add(k)) = self.free(k, &s.p, &g1, m).to_f32();
+            }
         }
         set(a, 0, four(&n1));
         set(a, AT, four(&s.p));
@@ -861,18 +876,20 @@ impl<'a> Stage<'a> {
         if pass == 1 { draw(g.at(0)) } else { g }
     }
 
-    /// Row j of the net for a picture of `of`.
+    /// Row j of the net for a picture of `of`: each second point both ways if there is none yet, then the rest too.
     fn knots(&self, of: &Rows, j: usize) -> Vec<f32> {
         let v = &self.v;
         let mut row = blank(v.w.over(GRID).wrapping_add(5).wrapping_mul(64));
         for (i, to) in row.chunks_exact_mut(64).enumerate() {
             let (x, y) = (i.wrapping_mul(GRID).min(v.w.wrapping_sub(1)), j.wrapping_mul(GRID).min(v.h.wrapping_sub(1)));
             let id = self.id(of, x, y, 0);
-            if id > 0 {
+            if let (Some(had), true) = (self.net.get(j), (i | j) % self.step.max(1) == 0) {
+                to.copy_from_slice(had.span(i.wrapping_mul(64), i.wrapping_mul(64).wrapping_add(64)));
+            } else if id > 0 && (i | j) % (self.step / 2).max(1) == 0 {
                 let (x, y) = (rl(x.f()) + 0.5, rl(y.f()) + 0.5);
                 let (d, t, f) = self.hit(v, x, y, id);
                 if let Ok(a) = to.try_into() {
-                    self.near(x, y, &f, &f.n, &d, t, a);
+                    self.near(x, y, &f, &f.n, &d, t, a, true);
                 }
             }
         }
@@ -1016,7 +1033,7 @@ impl<'a> Stage<'a> {
         let (base, one) = (four(&m.base), f32x4::splat(1.0));
         // Lazarov's fit of what a rough mirror sends back in all.
         let r = 1.0 - m.rough;
-        let q = fmin(r * r, rl(2.0).powf(-9.28 * nv)) * r + 0.0425 - 0.0275 * m.rough;
+        let q = fmin(r * r, (-6.4324058358 * nv).exp()) * r + 0.0425 - 0.0275 * m.rough;
         let most = m.f0 + (m.base.max_comp() - m.f0) * m.metallic;
         let shine = mix(all(m.f0), base, m.metallic) * all(-1.04 * q + 1.04 - 0.572 * m.rough) + all(fmax(1.04 * q + 0.022 * m.rough - 0.04, rl(0.0)) * fmin(most * 50.0, rl(1.0)));
         let coat = m.clearcoat * (0.04 + 0.96 * fw);
@@ -1112,7 +1129,7 @@ impl<'a> Stage<'a> {
             o = o.on(&d, -t);
             let (mut m, n) = self.stuff(&s, &d, t);
             let mut a = [0.0f32; 64];
-            self.near(x, y, &s, &n, &d, t, &mut a);
+            self.near(x, y, &s, &n, &d, t, &mut a, m.rough < rl(0.6) || m.clearcoat + m.transmission > rl(0.0));
             if !probe.is_empty() {
                 (m.clearcoat, m.f0, m.emit) = (rl(0.0), rl(0.0), V3::zero());
                 set(probe, 8, four(&m.base) * all(num(&a, SHUT) * (1.0 - m.metallic)));
@@ -1472,8 +1489,13 @@ impl<'a> Stage<'a> {
         if pass == 0 {
             self.light(&layer, threads);
         }
-        let net = par_rows(self.v.h.over(GRID).wrapping_add(5), 1, threads, &Work::Draw(self, Job::Net(&layer)));
-        swap(&mut self.net, net);
+        swap(&mut self.net, Vec::new());
+        for step in [8, 4, 2] {
+            self.step = step;
+            let net = par_rows(self.v.h.over(GRID).wrapping_add(5), 1, threads, &Work::Draw(self, Job::Net(&layer)));
+            swap(&mut self.net, net);
+        }
+        self.step = 1;
         let rows = par_rows(self.v.h, 1, threads, &Work::Draw(self, Job::Paint(&layer, if pass == 0 { None } else { Some((front, pic)) })));
         swap(pic, rows);
         if pass == 0 {
@@ -1504,7 +1526,7 @@ pub fn draw(c: &Ctx, cam: &Cam, w: usize, h: usize, lo: V3, hi: V3, threads: usi
         kind.put(if thin { CLEAR } else if m.emissive.max_comp() * m.emission_strength > rl(0.0) { GLOWS } else { SOLID });
     }
     let bulk = filled(kind.len().wrapping_mul(2), V3::zero());
-    let mut st = Stage { c, v, kind, bulk, solid: Vec::new(), balls: Vec::new(), mid, ball, views: Vec::new(), maps: Vec::new(), of: Vec::new(), lamps: Vec::new(), dirs: Vec::new(), table: Vec::new(), net: Vec::new(), dim: rl(0.0) };
+    let mut st = Stage { c, v, kind, bulk, solid: Vec::new(), balls: Vec::new(), mid, ball, views: Vec::new(), maps: Vec::new(), of: Vec::new(), lamps: Vec::new(), dirs: Vec::new(), table: Vec::new(), net: Vec::new(), step: 1, dim: rl(0.0) };
     let mut lists = st.sort();
     let (mut front, mut pic): (Rows, Rows) = (Vec::new(), Vec::new());
     // What is solid, and then of glass, water and what is thin the two nearest layers, the farther first.
