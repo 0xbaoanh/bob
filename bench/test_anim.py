@@ -409,7 +409,7 @@ camera((0,-4,0), (0,0,0), fov=40)
 
     def test_what_changes_at_once_is_mixed(self):
         # Nothing moves, but a colour, a lamp, the sky or how clear a part is differs from one moment to the next.
-        for look, light in (("color=(%s,0.1,0.1)", ""), ("alpha=%s", ""), ("color=(0,0,0), emissive=(0.5,0.5,0.5), emission=%s", ""), ("", 'light("area", at=(0,-4,1), look=(0,0,0), size=1, power=60, color=(%s,0.1,0.1))'), ("", "world(color=(%s,0.1,0.1))")):
+        for look, light in (("color=(%s,0.1,0.1)", ""), ("color=(0,0,0), alpha=%s", ""), ("color=(0,0,0), emissive=(0.5,0.5,0.5), emission=%s", ""), ("", 'light("area", at=(0,-4,1), look=(0,0,0), size=1, power=60, color=(%s,0.1,0.1))'), ("", "world(color=(%s,0.1,0.1))")):
             red = []
             for k in ("0.05", "0.9", "(0.9 if t > 0.02 else 0.05)"):
                 with TemporaryDirectory() as d:
