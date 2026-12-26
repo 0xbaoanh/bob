@@ -254,8 +254,8 @@ impl Sheet<'_> {
                 let old = load(&self.d, i);
                 let d = if self.limit.is_empty() { d } else { d.simd_lt(load(self.limit, i) * f32x8::splat(0.99999)).select(d, zero) };
                 let m = d.simd_gt(old);
-                let m = if m.any() { m & e(0).simd_ge(zero) & e(1).simd_ge(zero) & e(2).simd_ge(zero) } else { m };
                 if m.any() {
+                    let m = m & e(0).simd_ge(zero) & e(1).simd_ge(zero) & e(2).simd_ge(zero);
                     store(&mut self.d, i, m.select(d, old));
                     let was = load(&self.id, i);
                     store(&mut self.id, i, m.select(what, was));
@@ -789,20 +789,23 @@ impl<'a> Stage<'a> {
         let (x, y) = (x.floor() * k, y.floor() * k);
         let (i, j) = (x.to_usize(), y.to_usize());
         // Of what is not there all is 0.
-        let of = [0, 1, 2, 3].map(|k| (self.net.get(j.wrapping_add(k / 2).wrapping_mul(step)).map_or(&[][..], |row| &row[..]), i.wrapping_add(k % 2).wrapping_mul(step).wrapping_mul(64)));
+        let none: &[f32] = &[];
+        let mut of = [(none, 0); 4];
         let mut w = [rl(0.0); 4];
         let mut sum = rl(1e-9);
         for k in 0..few(4) {
-            let (q, from) = of[k % 4];
+            let from = i.wrapping_add(k % 2).wrapping_mul(step).wrapping_mul(64);
+            let q = self.net.get(j.wrapping_add(k / 2).wrapping_mul(step)).map_or(none, |row| &row[..]);
+            of[k % 4] = (q, from);
             let share = |a: usize, b: Real| 1.0 - (a.f() - b).abs();
             let near = part(1.0 - times(get(q, from.wrapping_add(AT)) - p4, g4).abs() / (d * 0.02));
             let same = part(times(get(q, from), n4) * 4.0 - 3.0);
             w[k % 4] = (share(i.wrapping_add(k % 2), x) * share(j.wrapping_add(k / 2), y) + 1e-3) * near * same;
             sum += w[k % 4];
         }
-        let much = w.map(|w| f32x8::splat((w / sum).to_f32()));
         let mut ok = sum >= rl(if step > 1 { 0.9 } else { 0.02 });
-        for b in 0..few(if ok { 8 } else { 0 }) {
+        sum = 1.0 / sum;
+        for b in 1..few(if ok { 8 } else { 1 }) {
             if !shine && b >= FREE / 8 && b < LIT / 8 {
                 continue;
             }
@@ -811,7 +814,7 @@ impl<'a> Stage<'a> {
             for k in 0..few(4) {
                 if w[k % 4] > rl(0.0) {
                     let q = load(of[k % 4].0, of[k % 4].1.wrapping_add(b.wrapping_mul(8)));
-                    all = all + q * much[k % 4];
+                    all = all + q * f32x8::splat((w[k % 4] * sum).to_f32());
                     lo = q.simd_lt(lo).select(q, lo);
                     hi = q.simd_gt(hi).select(q, hi);
                 } else {
@@ -1015,11 +1018,9 @@ impl<'a> Stage<'a> {
             let hid = if round { rl(1.0) } else { part((c + wrap) / (2.0 * wrap + 0.02)) };
             let c = if round { rl(1.0) } else if c < wrap { fmax(c + wrap, rl(0.0)) * (c + wrap) / (4.0 * wrap) } else { c };
             if much * color.max_comp() >= self.dim && c > rl(0.0) {
-                let free = 1.0 - (1.0 - self.lamp(a, k, &s.p, &if round { wi } else { s.ng }, lt)) * hid;
-                if free > rl(0.0) {
-                    let f = mix(dull * all(c / PI), four(&eval_opaque(m, *n, *wo, wi).0), if round { rl(1.0) } else { sharp });
-                    l = l + f * four(&color) * all(much * free);
-                }
+                let f = mix(dull * all(c / PI), four(&eval_opaque(m, *n, *wo, wi).0), if round { rl(1.0) } else { sharp });
+                let free = self.lamp(a, k, &s.p, &if round { wi } else { s.ng }, lt);
+                l = l + f * four(&color) * all(much * (1.0 - (1.0 - free) * hid));
             }
         }
         l
