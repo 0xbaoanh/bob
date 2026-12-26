@@ -29,6 +29,22 @@ struct Tri {
     e2: V3,
 }
 
+/// Where a strand for a file goes through: a section of three corners, `low` under `p` and `side` to each side of it. The
+/// piece up to there is as dark as `dark`, and `near` the corner of the part's triangles that is nearest to the root.
+#[derive(Clone, Copy)]
+pub struct Section {
+    pub p: V3,
+    pub low: V3,
+    pub side: V3,
+    pub dark: V3,
+    pub near: u32,
+    /// Which strand it is of, from 1 on, and whether it is the first of that.
+    pub strand: u32,
+    pub root: bool,
+}
+
+pub type Hair = Vec<Section>;
+
 /// Shading attributes, kept apart from Tri so traversal touches less memory.
 #[derive(Clone, Copy)]
 struct TriAttr {
@@ -2248,12 +2264,14 @@ impl<'a> Ctx<'a> {
         let e = fmax(far * 0.05, rl(1e-9)).get().to_bits() >> 52 & 2047;
         let k = f64::from_bits((2046 - e.min(2045)) << 52);
         let mut h = e;
-        for (p, n) in [(p.x, n.x), (p.y, n.y), (p.z, n.z)] {
-            // Walls like to lie on whole numbers.
-            for v in [p * k + 0.371, n * 1.4 + 0.5] {
-                h = (h ^ v.floor().to_i64_in().cast_unsigned()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-                h ^= h >> 29;
-            }
+        // Walls like to lie on whole numbers.
+        let at = [p.x * k + 0.371, n.x * 1.4 + 0.5, p.y * k + 0.371, n.y * 1.4 + 0.5, p.z * k + 0.371, n.z * 1.4 + 0.5];
+        let mut i = 0;
+        while i < 6 {
+            let v = at[i];
+            i = i.up();
+            h = (h ^ v.floor().to_i64_in().cast_unsigned()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            h ^= h >> 29;
         }
         ((h as usize).modulo(self.spots.len() / 3).times(3), h as usize)
     }
@@ -3059,7 +3077,11 @@ fn trace(c: &Ctx, mut o: V3, mut d: V3, rng: &mut Rng, st: &mut Stack) -> (V3, V
     }
     if let Some(((at, mark), was, by)) = note {
         let v = l.sub(was);
-        for (at, v, by, mark) in [(at, v.x, by.x, 1 << 40), (at.plus(1), v.y, by.y, mark & !SUMS), (at.plus(2), v.z, by.z, mark << 24 & !SUMS)] {
+        let sums = [(at, v.x, by.x, 1 << 40), (at.plus(1), v.y, by.y, mark & !SUMS), (at.plus(2), v.z, by.z, mark << 24 & !SUMS)];
+        let mut j = 0;
+        while j < 3 {
+            let (at, v, by, mark) = sums[j];
+            j = j.up();
             let v = (clamp(v / by * c.exp, rl(0.0), rl(4000.0)) * SPOT + 0.5).to_usize();
             c.spots.at(at).fetch_add(mark.wrapping_add(v), Ordering::Relaxed);
         }
@@ -3508,14 +3530,14 @@ fn reach(tris: &Vec<Tri>, c: V3, n: V3) -> Real {
     out
 }
 
-/// Mixes what is in `of` into `h`, the first if `near` only to about a tenth.
+/// Mixes `look` into `h`, to about a tenth, and what is in `of` as it is.
 #[inline(never)]
-fn tally(h: &mut u64, of: &[V3], mut near: bool) {
+fn tally(h: &mut u64, look: V3, of: &[V3]) {
+    let c = look.mul(rl(1.1e15));
+    *h = crate::rig::mix(*h, c.sub(c.sub(look)));
     for v in of {
         calm();
-        let c = v.mul(rl(if near { 1.1e15 } else { 0.0 }));
-        *h = crate::rig::mix(*h, c.sub(c.sub(*v)));
-        near = false;
+        *h = crate::rig::mix(*h, *v);
     }
 }
 
@@ -3523,9 +3545,9 @@ fn tally(h: &mut u64, of: &[V3], mut near: bool) {
 #[inline(never)]
 fn tells(s: &Scene) -> u64 {
     let (mut h, w) = (0, &s.world);
-    tally(&mut h, &[w.top.add(w.horizon).mul(w.strength).add(w.sun_color.mul(w.sun_strength)), w.sun_dir.add(V3::splat(w.hdri_rot))], true);
+    tally(&mut h, w.top.add(w.horizon).mul(w.strength).add(w.sun_color.mul(w.sun_strength)), &[w.sun_dir.add(V3::splat(w.hdri_rot))]);
     for l in &s.lights {
-        tally(&mut h, &[l.color.mul(l.power), l.pos, l.dir], true);
+        tally(&mut h, l.color.mul(l.power), &[l.pos, l.dir]);
     }
     for t in &s.tex {
         // The names of pictures.
@@ -3536,10 +3558,19 @@ fn tells(s: &Scene) -> u64 {
     }
     for (_, p) in &s.parts {
         let m = &p.mat;
-        tally(&mut h, &[m.color.add(m.color2).add(V3::splat(m.alpha)).add(m.emissive.mul(m.emission_strength)), v3(m.shader_scale, m.snow + m.lit, m.tscale + p.verts.len().f64())], true);
-        tally(&mut h, m.uv(), false);
+        tally(&mut h, m.color.add(m.color2).add(V3::splat(m.alpha)).add(m.emissive.mul(m.emission_strength)), &[v3(m.shader_scale, m.snow + m.lit, m.tscale + p.verts.len().f64())]);
+        tally(&mut h, V3::zero(), m.uv());
     }
     h
+}
+
+/// The square of the way that a point goes on the picture, from p for the camera `c` to q for `d`. What stands still counts
+/// where it is seen.
+#[inline(never)]
+fn between(c: &Cam, d: &Cam, p: V3, q: V3, aspect: Real) -> Real {
+    let v = c.see(wide(p.sub(c.pos)), rl(1.0));
+    let u = v.sub(d.see(wide(q.sub(d.pos)), rl(1.0)));
+    if p != q || v.x.abs() < 1.2 * aspect && v.y.abs() < rl(1.2) { u.x * u.x + u.y * u.y } else { rl(0.0) }
 }
 
 /// How far, in pixels, what a picture shows goes on it from the scene `a` to the scene `b`, which are alike but for
@@ -3555,30 +3586,24 @@ pub fn travel(a: &Scene, b: &Scene, held: &Held) -> Real {
     let none = Vec::new();
     let (c, d) = (frame_camera(a, &none, held.lo, held.hi, w / h), frame_camera(b, &none, held.lo, held.hi, w / h));
     let mut most = rl(0.0);
-    let mut go = |p: V3, q: V3, all: bool| {
-        let v = c.see(wide(p.sub(c.pos)), rl(1.0));
-        // What stands still counts where it is seen.
-        if all || v.x.abs() * h < 1.2 * w && v.y.abs() < rl(1.2) {
-            let v = v.sub(d.see(wide(q.sub(d.pos)), rl(1.0)));
-            most = fmax(most, v.x * v.x + v.y * v.y);
-        }
-    };
     let mut t = rl(1e6);
-    for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+    let mut i = 0u32;
+    while i < 4 {
+        calm();
         // The ground in the corners, and as near what may be above it.
-        let p = c.floor(rl(x), rl(y), w / h, held.lo.z, &mut t);
-        go(p, p, true);
+        let p = c.floor(rl(if i & 1 == 0 { -1.0 } else { 1.0 }), rl(if i < 2 { -1.0 } else { 1.0 }), w / h, held.lo.z, &mut t);
+        i = i.up();
+        most = fmax(most, between(&c, &d, p, p, w / h));
     }
     for ((_, p), (_, q)) in a.parts.iter().zip(b.parts.iter()) {
         for (u, v) in p.verts.iter().zip(q.verts.iter()) {
             calm();
-            go(*u, *v, u != v);
+            most = fmax(most, between(&c, &d, *u, *v, w / h));
         }
     }
     most.sqrt() * h * 0.5
 }
 
-#[inline(never)]
 #[inline(never)]
 fn frame_camera(sc: &Scene, tris: &Vec<Tri>, lo: V3, hi: V3, aspect: Real) -> Cam {
     let c = &sc.camera;
@@ -4120,6 +4145,14 @@ fn comb(mt: &mut Material, lo: V3, hi: V3, first: u32) {
     }
 }
 
+/// The colour of a coat of the strands of a file that are as `dark` as it says in `grow`. It is brighter, as less light goes
+/// on from tube to tube.
+#[inline(never)]
+pub fn coat_tone(dark: V3) -> V3 {
+    let (y, one) = (wide(dark), f64x4::splat(1.0));
+    thin(low((one - y) * (f64x4::splat(1.3) + y) / (one + y), one))
+}
+
 /// The next number from 0 to 1 of a strand.
 #[inline(never)]
 fn dice(s: &mut u32) -> Real {
@@ -4182,16 +4215,19 @@ fn dark(c: V3, k: Real) -> f64x4 {
 /// Makes the strands of all coats as `cam` needs them: those far off are fewer and wider, so that none is
 /// much thinner than a pixel. Each comes from the number of its triangle and its own, and from its
 /// place on the part at rest, so it is the same in every frame.
+/// With `much`, about as many to a unit of area go to `out`, for a file.
 #[inline(never)]
-fn grow(c: &mut Ctx, cam: &Cam, threads: usize) {
+fn grow(c: &mut Ctx, cam: &Cam, threads: usize, much: Real, out: &mut Hair) {
+    let file = much > rl(0.0);
     let (mut tris, mut attrs) = (Vec::new(), Vec::new());
     let air = c.air.wind != V3::zero();
+    let mut count = 0u32;
     let mut i = 0;
     while i < c.bvh.tris.len() {
         let at = c.bvh.attrs.at(i);
         let mt = c.mats.at(at.mat as usize);
         if let Some(f) = mt.fur() {
-            let [length, density, thick, lift, clump, curl, jitter] = f.num;
+            let [length, density, thick, lift, clump, curl, jitter, _] = f.num;
             let t = c.bvh.tris.at(i);
             let now = [t.p0, t.p0.add(t.e1), t.p0.add(t.e2)];
             let rest = if mt.rest > 0 { three(c.edges, (at.edge as usize).times(3).plus(mt.rest as usize)) } else { now };
@@ -4211,19 +4247,19 @@ fn grow(c: &mut Ctx, cam: &Cam, threads: usize) {
                 let last = dice(&mut s);
                 let root = on(&now, u, v);
                 let far = if cam.ortho { cam.ortho_h / cam.tan_half } else { root.sub(cam.pos).len() };
-                let n = on(&[at.n0, at.n1, at.n2], u, v).norm();
+                let up = on(&[at.n0, at.n1, at.n2], u, v).norm();
                 // Fewer do on the far side, which only shadows and mirrors show.
-                let pixel = c.pix * far * clamp(5.0 * n.dot(root.sub(cam.pos)) / far, rl(1.0), rl(4.0));
-                let some = fmin(thick / (0.5 * pixel), rl(1.0));
+                let pixel = c.pix * far * clamp(5.0 * up.dot(root.sub(cam.pos)) / far, rl(1.0), rl(4.0));
+                let some = fmin(if file { much / density } else { thick / (0.5 * pixel) }, rl(1.0));
                 if last > some {
                     continue;
                 }
-                let skin = if f.color.x < rl(0.0) { c.material(at.mat as usize, root, n, (i, u, v), n.neg(), rl(0.0), rl(0.0)).0.base } else { f.color };
+                let skin = if f.color.x < rl(0.0) { c.material(at.mat as usize, root, up, (i, u, v), up.neg(), rl(0.0), rl(0.0)).0.base } else { f.color };
                 let tip = if f.tip.x < rl(0.0) { skin } else { f.tip };
                 // Those about to go get thinner first.
                 let r = 0.5 * thick / some * if some < rl(1.0) { fmin(5.5 * (1.0 - last / some), rl(1.1)) } else { rl(1.0) };
                 // From here on the part is at rest: the strand is made there, and put on the part as it is.
-                let (p, n) = (wide(on(&rest, u, v).sub(f.mid)), wide(turned(n, &to, &from)));
+                let (p, n) = (wide(on(&rest, u, v).sub(f.mid)), wide(turned(up, &to, &from)));
                 let real = |x: Real| f64x4::splat(x.get());
                 // How it differs from others, by itself and with its lock, a small one in a large one: its
                 // way, its length, tone and turn, and where the hairs of the lock are drawn to.
@@ -4259,12 +4295,18 @@ fn grow(c: &mut Ctx, cam: &Cam, threads: usize) {
                 };
                 let long = length * (1.0 + vary.x);
                 // Enough of them to look round.
-                let segs = fmin(2.0 + length / (6.0 * pixel), 4.0 + curl * 10.0).to_usize();
+                let segs = if file { 2.0 + curl * 2.0 } else { fmin(2.0 + length / (6.0 * pixel), 4.0 + curl * 10.0) }.to_usize();
+                // Not as wide as would hide as much, which looks coarse.
+                let r = if file { r * some.powf(rl(0.2)) } else { r };
                 let (mut p0, mut way, mut x) = (root, wide(turned(thin(d), &from, &to)), rl(0.0));
-                let mut j = 0;
-                while j < segs {
+                // Not along the strand, even if that stands on end.
+                let mut up = wide(up) + f64x4::from_array([0.01, 0.02, 0.03, 0.0]);
+                let near = at.edge.wrapping_sub(f.first).wrapping_mul(3).wrapping_add(if u + v < rl(0.5) { 0 } else if u > v { 1 } else { 2 });
+                count = count.plus(1);
+                // For a file, where they begin, too.
+                let mut j = usize::from(!file);
+                while j <= segs {
                     calm();
-                    j = j.plus(1);
                     let y = rl(j.f64()) / segs.f64();
                     let a = vary.z * 20.0 + y * 2.0 * PI * (1.0 + 2.0 * curl);
                     // Out, toward its lock and round and round, and more and more the way that they lie.
@@ -4273,10 +4315,18 @@ fn grow(c: &mut Ctx, cam: &Cam, threads: usize) {
                     let p = if air { unit(mad(p, bend, long * y * y)) * real(long * y) } else { p };
                     let e = root.add(turned(thin(p), &from, &to)).sub(p0);
                     // The way at the end, about as on a curve through both ends.
-                    let end = unit(mad(unit(wide(e)) * f64x4::splat(1.5), way, rl(-0.5)));
+                    let end = if j > 0 { unit(mad(unit(wide(e)) * f64x4::splat(1.5), way, rl(-0.5))) } else { way };
                     let at_x = |x: Real| r * (1.0 - 0.8 * x * x);
-                    tris.put(Tri { p0, e1: e, e2: v3(at_x(x), at_x(y) - at_x(x), rl(0.0)) });
-                    attrs.put(TriAttr { n0: thin(way), n1: thin(end), n2: thin(mad(base, tip, x)), mat: at.mat, edge: pack(mad(base, tip, y)) });
+                    if file {
+                        // It is flat, and turned so that it looks up to the light, as the skin does.
+                        up = unit(flat(up, end));
+                        let (up, r) = (thin(up), if j < segs { at_x(y) } else { rl(0.0) });
+                        out.put(Section { p: p0.add(e), low: up.mul_far(r * -0.5), side: thin(end).cross_far(&up).mul_far(r), dark: thin(mad(base, tip, (x + y) * 0.5)), near, strand: count, root: j == 0 });
+                    } else {
+                        tris.put(Tri { p0, e1: e, e2: v3(at_x(x), at_x(y) - at_x(x), rl(0.0)) });
+                        attrs.put(TriAttr { n0: thin(way), n1: thin(end), n2: thin(mad(base, tip, x)), mat: at.mat, edge: pack(mad(base, tip, y)) });
+                    }
+                    j = j.plus(1);
                     (p0, way, x) = (p0.add(e), end, y);
                 }
             }
@@ -4289,9 +4339,10 @@ fn grow(c: &mut Ctx, cam: &Cam, threads: usize) {
 /// `clock` gives the milliseconds since `start`, for the timings in `Image::stats`. Rendering does no IO of
 /// its own: the caller chooses the thread count (`sc.render.threads`) and owns the clock. `sum` holds the
 /// rows of the moments of a frame before this one; the image is empty until the `last`.
-/// `held` is what the pictures of a film share, filled in by the first.
+/// `held` is what the pictures of a film share, filled in by the first. If it has `strands`, `hair` gets those for a
+/// file (see `grow`), and the picture is none to keep.
 #[inline(never)]
-pub fn render(sc: &Scene, parts: &Vec<&Mesh>, clock: &(dyn Fn(std::time::Instant) -> Real + Unconditional), start: std::time::Instant, sum: &mut Rows, moment: usize, last: bool, held: &mut Held) -> Image {
+pub fn render(sc: &Scene, parts: &Vec<&Mesh>, clock: &(dyn Fn(std::time::Instant) -> Real + Unconditional), start: std::time::Instant, sum: &mut Rows, moment: usize, last: bool, held: &mut Held, hair: &mut Hair) -> Image {
     let rs = &sc.render;
     let w = if rs.width < 8 { 8 } else { rs.width };
     let h = if rs.height < 8 { 8 } else { rs.height };
@@ -4447,7 +4498,7 @@ pub fn render(sc: &Scene, parts: &Vec<&Mesh>, clock: &(dyn Fn(std::time::Instant
     let bounces = if rs.deep && mats.iter().any(|m| m.transmission > rl(0.5)) { 12 } else { rs.bounces };
     let mut ctx = Ctx { bvh: &bvh, mats: &mats, lights: &rlights, world: &world, ground, bounces, clamp: rs.clamp, opaque: &opaque, tex: &tex, emit_tri: Vec::new(), emit_cdf: Vec::new(), emit_near: Vec::new(), exp: rl(1.0), emit_total: rl(0.0), pix: cam.tan_half * 2.0 / h.f64_in(), env: &env, edges: &edges, imgs: &sc.images, clear: rs.transparent, part: false, hair: Bvh::build(Vec::new(), Vec::new(), true, 1), air: Air { unit, ..sc.air }, fall: Vec::new(), spots: Vec::new(), known: 0 };
     if sc.furry() {
-        grow(&mut ctx, &cam, if rs.fast { 0 } else { threads });
+        grow(&mut ctx, &cam, if rs.fast { 0 } else { threads }, held.strands, hair);
     }
     for k in 0..bvh.tris.len() {
         calm();
@@ -5338,6 +5389,9 @@ fn par_rows(h: usize, n: usize, threads: usize, work: &Work) -> Rows {
 /// themselves.
 #[inline(never)]
 pub fn crew(threads: usize, f: &(dyn Fn() + Sync + Unconditional)) {
+    // Where little is left for the stacks, the heap gives back what freed lists still hold: it does that when it is
+    // refused memory. So much is not kept.
+    let _ = Vec::<u8>::new().try_reserve_exact(1 << 26);
     std::thread::scope(|scope| {
         for t in 0..threads {
             scope.spawn_with_stack(1 << 23, move || f());

@@ -25,6 +25,7 @@ usage: glb_shapes.py BASE.glb OUT.glb NAME=VERSION.glb [NAME=VERSION.glb ...]
 """
 import argparse
 from collections import Counter
+from itertools import chain
 import math
 import struct
 import sys
@@ -72,11 +73,11 @@ def append(doc, binary, raw, target=34962):
 
 def vectors(doc, binary, values, bounds=False):
     """A new accessor of 3D vectors. Returns its number."""
-    raw = b''.join(struct.pack('<3f', *v) for v in values)
+    raw = struct.pack(f'<{len(values) * 3}f', *chain.from_iterable(values))
     acc = {'bufferView': append(doc, binary, raw), 'componentType': FLOAT, 'count': len(values), 'type': 'VEC3'}
     if bounds:
-        kept = list(struct.iter_unpack('<3f', raw))
-        acc.update(min=[min(v[k] for v in kept) for k in range(3)], max=[max(v[k] for v in kept) for k in range(3)])
+        kept = struct.unpack(f'<{len(values) * 3}f', raw)
+        acc.update(min=[min(kept[k::3]) for k in range(3)], max=[max(kept[k::3]) for k in range(3)])
     doc['accessors'].append(acc)
     return len(doc['accessors']) - 1
 
