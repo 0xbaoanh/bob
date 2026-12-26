@@ -84,6 +84,7 @@ mod conv;
 mod cli;
 mod csg;
 mod decimate;
+mod coat;
 mod export;
 mod flat;
 mod files;

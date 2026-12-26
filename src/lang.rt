@@ -870,12 +870,14 @@ pub struct Held {
     pub alone: Real,
     /// How many threads render a picture, if not 0.
     pub threads: usize,
+    /// If not 0, how many strands to a unit of area are made for a file, in place of a picture.
+    pub strands: Real,
 }
 
 impl Held {
     #[inline(never)]
     pub fn new() -> Held {
-        Held { lo: V3::splat(rl(1e300)), hi: V3::splat(rl(-1e300)), gain: rl(0.0), view: V3::zero(), shared: rl(0.0), alone: rl(0.0), threads: 0 }
+        Held { lo: V3::splat(rl(1e300)), hi: V3::splat(rl(-1e300)), gain: rl(0.0), view: V3::zero(), shared: rl(0.0), alone: rl(0.0), threads: 0, strands: rl(0.0) }
     }
 }
 
@@ -2077,7 +2079,7 @@ fn mesh_val(m: BoxMesh) -> Value {
 }
 
 #[inline(never)]
-fn shared(m: BoxMesh) -> Shared {
+pub fn shared(m: BoxMesh) -> Shared {
     Arc::new(m)
 }
 
@@ -3348,11 +3350,7 @@ impl Interp {
         let (ratio, n) = (a.num(1, w!("ratio"), rl(f64::NAN)), a.num(99, w!("faces"), n));
         let b = m.mat.bind().cloned().filter(|b| b.mark == rig::mark(&m.verts, 0));
         if let Some(b) = &b {
-            m.hold();
-            for (p, r) in m.verts.iter_mut().zip(b.rest.iter()) {
-                *p = r.p;
-            }
-            m.drape(None);
+            crate::coat::unbend(m, b);
         }
         let mut from = Vec::new();
         let (stuck, lost) = crate::decimate::decimate(m, ratio, n, &mut from)?;
@@ -4317,21 +4315,25 @@ fn fur(m: &mut Material, a: &Args) {
     let lie = a.vec3(99, w!("lie"), vf(0.0, 0.0, -1.0)).norm();
     let color = a.col(99, w!("color"), V3::splat(rl(-1.0)));
     let mut c = Fur {
-        num: [0.0, 1.0, 0.0, 0.5, 0.5, 0.0, 0.4].map(rl),
+        num: [0.0, 1.0, 0.0, 0.5, 0.5, 0.0, 0.4, 0.0].map(rl),
         lie: crate::render::turned(lie, &m.axes(), &AXES),
         color,
         tip: a.col(99, w!("tip"), color),
         mid: V3::zero(),
         first: 0,
     };
-    const NAMES: &[Word] = &[Word(pack("length")), Word(pack("density")), Word(pack("thick")), Word(pack("lift")), Word(pack("clump")), Word(pack("curl")), Word(pack("jitter"))];
+    const NAMES: &[Word] = &[Word(pack("length")), Word(pack("density")), Word(pack("thick")), Word(pack("lift")), Word(pack("clump")), Word(pack("curl")), Word(pack("jitter")), Word(pack("export"))];
     let mut i = 0;
-    while i < 7 {
+    while i < 8 {
         let name = *NAMES.at(i);
-        let x = a.num(i.plus(1), name, c.num[i % 7]);
-        let most = rl(if i > 2 { 1.0 } else if i == 1 { 20.0 } else { 1e6 });
-        c.num[i % 7] = if clamp(x, rl(0.0), most) == x { x } else { a.fail(bad_arg(a.fname, &name.text(), m!("0 to "), &cat!(most)), most) };
+        let x = a.num(i.plus(1), name, c.num[i % 8]);
+        let most = rl(if i == 7 { 1e5 } else if i > 2 { 1.0 } else if i == 1 { 20.0 } else { 1e6 });
+        c.num[i % 8] = if clamp(x, rl(0.0), most) == x { x } else { a.fail(bad_arg(a.fname, &name.text(), m!("0 to "), &cat!(most)), most) };
         i = i.up();
+    }
+    if c.num[7] == rl(1.0) {
+        // export=true
+        c.num[7] = rl(20000.0);
     }
     m.set_fur(c);
 }

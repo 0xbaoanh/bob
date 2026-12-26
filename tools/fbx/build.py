@@ -43,7 +43,7 @@ def prepare(work):
          "let args = fbx_given();\n    match fbx_main(&args) {")
     edit(cli, r"^    for path in &o\.outs \{$", r"""\g<0>
         if fbx_wanted(o, path) {
-            let data = fbx_file(&mut it, &chosen, src, o, n, fps)?;
+            let data = fbx_file(&mut it, &all, src, o, n, fps)?;
             write_file(path, &data)?;
             written.put(st(path));
             continue;
