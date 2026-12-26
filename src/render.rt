@@ -201,7 +201,7 @@ fn area(b: [f32; 6]) -> Real {
 /// The ray (o, d) against the triangles of a quad, as lanes: a bit for each that it meets before
 /// tbest (Moller-Trumbore), and u, v and t of each in `at` when it meets any.
 #[inline(never)]
-fn meet(qd: &Quad, o: V3, d: V3, tbest: Real, at: &mut [f64x4; 3]) -> u64 {
+fn meet(qd: &Quad, o: V3, d: V3, tbest: Real, at: &mut [f64x4; 4]) -> u64 {
     let p = &qd.p;
     let (dx, dy, dz) = (f64x4::splat(d.x.get()), f64x4::splat(d.y.get()), f64x4::splat(d.z.get()));
     let (pvx, pvy, pvz) = (dy * p[8] - dz * p[7], dz * p[6] - dx * p[8], dx * p[7] - dy * p[6]);
@@ -216,7 +216,7 @@ fn meet(qd: &Quad, o: V3, d: V3, tbest: Real, at: &mut [f64x4; 3]) -> u64 {
     let ok = det.abs().simd_gt(f64x4::splat(1e-14)) & u.simd_ge(zero) & v.simd_ge(zero) & (u + v).simd_le(one) & tt.simd_gt(f64x4::splat(1e-7)) & tt.simd_lt(f64x4::splat(tbest.get()));
     let bits = ok.to_bitmask();
     if bits != 0 {
-        *at = [u, v, tt];
+        *at = [u, v, tt, id];
     }
     bits
 }
@@ -574,7 +574,7 @@ impl Bvh {
     fn traverse(&self, o: V3, d: V3, tmax: Real, shadow: Option<(&Vec<bool>, &Vec<Material>)>, tr: &mut V3, stack: &mut Stack) -> Option<Hit> {
         let mut ray = Ray::new(o, d, tmax);
         stack[0] = (0, -1.0);
-        let mut at = [f64x4::splat(0.0); 3];
+        let mut at = [f64x4::splat(0.0); 4];
         let mut best: Option<Hit> = None;
         // How far to look, and the nearest hit so far: how far off it counts as, coarsely, and which triangle.
         let mut tbest = tmax;
@@ -591,7 +591,7 @@ impl Bvh {
                     let qd = &(*self.quads.at(g));
                     let mut bits = meet(qd, o, d, tbest, &mut at);
                     if bits != 0 {
-                        let (ua, va, ta) = (at[0].to_array(), at[1].to_array(), at[2].to_array());
+                        let (ua, va, ta, front) = (at[0].to_array(), at[1].to_array(), at[2].to_array(), at[3].to_array());
                         while bits != 0 {
                             let j = bits.trailing_zeros() as usize;
                             bits &= bits.wrapping_sub(1);
@@ -604,8 +604,7 @@ impl Bvh {
                                         // the table under it, a ray enters the one, and does not leave
                                         // the other into a gap that is not there. Of two alike, it meets
                                         // the later part, as if that lay on top, whatever the tree.
-                                        let t = self.tris.at(k);
-                                        let far = tt * if t.e1.cross(t.e2).dot(d) < rl(0.0) { 1.0 - 1e-9 } else { 1.0 + 1e-9 };
+                                        let far = tt * if front[j % 4] > 0.0 { 1.0 - 1e-9 } else { 1.0 + 1e-9 };
                                         let was = qd.was[j % 4];
                                         // Without the last 19 bits, equal is what differs by a ten billionth.
                                         let cell = far.get().to_bits() >> 19;
@@ -3493,6 +3492,17 @@ impl Cam {
         v3(dot(rel, wide(self.right)) * k, dot(rel, wide(self.up)) * k, k)
     }
 
+    /// Where the ray through (px, py) meets the ground at z, or how it looks as far away as `t`, the least so far.
+    #[inline(never)]
+    fn floor(&self, px: Real, py: Real, aspect: Real, z: Real, t: &mut Real) -> V3 {
+        let (o, d) = self.ray(px, py, aspect);
+        let to = (z - o.z) / d.z;
+        if to > rl(0.0) {
+            *t = fmin(*t, to);
+        }
+        o.add(d.mul(*t))
+    }
+
     /// The ray through (px, py), each -1 to 1 across the frame, from the middle of the lens.
     #[inline(never)]
     fn ray(&self, px: Real, py: Real, aspect: Real) -> (V3, V3) {
@@ -3514,6 +3524,60 @@ fn reach(tris: &Vec<Tri>, c: V3, n: V3) -> Real {
     out
 }
 
+/// Whether two colours differ by more than a tenth or so.
+#[inline(never)]
+fn unlike(a: V3, b: V3) -> bool {
+    a.sub(b).len2() > 0.003 * a.add(b).len2()
+}
+
+/// How far, in pixels, what a picture shows goes on it from the scene `a` to the scene `b`, which are alike but for
+/// their time; more than 1e4 if that cannot be told.
+#[inline(never)]
+pub fn travel(a: &Scene, b: &Scene, held: &Held) -> Real {
+    let (rs, v, z) = (&a.render, &a.world, &b.world);
+    // What moves by itself, or lights that go on, off or elsewhere; or it is not known yet where the camera is.
+    let mut much = held.hi.x < held.lo.x && !a.camera.set || a.parts.len() != b.parts.len() || a.lights.len() != b.lights.len() || a.air.much + a.air.wind.len2() > rl(0.0);
+    let mut far = v.sun_dir.sub(z.sun_dir).len2() + (v.hdri_rot - z.hdri_rot).abs();
+    for (p, q) in a.lights.iter().zip(b.lights.iter()) {
+        calm();
+        far = far + p.pos.sub(q.pos).len2() + p.dir.sub(q.dir).len2();
+        much |= unlike(p.color.mul(p.power), q.color.mul(q.power));
+    }
+    let sky = |w: &World| w.top.add(w.horizon).mul(w.strength).add(w.sun_color.mul(w.sun_strength));
+    much |= unlike(sky(v), sky(z));
+    let shows = |m: &Material| m.color.add(V3::splat(rl(0.1))).mul(m.alpha).add(m.emissive.mul(m.emission_strength));
+    let (w, h) = (rl(rs.width.max(8).f64()), rl(rs.height.max(8).f64()));
+    let none = Vec::new();
+    let (c, d) = (frame_camera(a, &none, held.lo, held.hi, w / h), frame_camera(b, &none, held.lo, held.hi, w / h));
+    let mut most = rl(0.0);
+    let mut go = |p: V3, q: V3, all: bool| {
+        let v = c.see(wide(p.sub(c.pos)), rl(1.0));
+        // What stands still counts where it is seen.
+        if all || v.z < rl(1e3) && v.x.abs() * h < 1.2 * w && v.y.abs() < rl(1.2) {
+            let v = v.sub(d.see(wide(q.sub(d.pos)), rl(1.0)));
+            most = fmax(most, v.x * v.x + v.y * v.y);
+        }
+    };
+    let mut t = rl(1e6);
+    for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        // The ground in the corners, and as near what may be above it.
+        let p = c.floor(rl(x), rl(y), w / h, held.lo.z, &mut t);
+        go(p, p, true);
+    }
+    for ((_, p), (_, q)) in a.parts.iter().zip(b.parts.iter()) {
+        much |= p.verts.len() != q.verts.len() || unlike(shows(&p.mat), shows(&q.mat));
+        for (u, v) in p.verts.iter().zip(q.verts.iter()) {
+            calm();
+            go(*u, *v, u != v);
+        }
+    }
+    if much || far > rl(0.0) {
+        return rl(1e9);
+    }
+    most.sqrt() * h * 0.5
+}
+
+#[inline(never)]
 #[inline(never)]
 fn frame_camera(sc: &Scene, tris: &Vec<Tri>, lo: V3, hi: V3, aspect: Real) -> Cam {
     let c = &sc.camera;
@@ -4454,7 +4518,7 @@ pub fn render(sc: &Scene, parts: &Vec<&Mesh>, clock: &(dyn Fn(std::time::Instant
     if !rs.fast {
         let cam_ref = &cam;
         let seed = sc.render.seed.wrapping_add((moment as u64).wrapping_mul(0x5851_F42D_4C95_7F2D));
-        let traced = if ctx.exp > rl(0.0) && spp > SOME && moment == 0 && last && ctx.fall.is_empty() {
+        let traced = if ctx.exp > rl(0.0) && spp > SOME && !ctx.part && ctx.fall.is_empty() {
             two_passes(&mut ctx, cam_ref, seed, w, h, spp, aspect, threads)
         } else {
             trace_rows(&ctx, cam_ref, seed, w, h, spp, aspect, threads, None, rl(0.0))

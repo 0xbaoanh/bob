@@ -723,11 +723,28 @@ fn picture(it: &mut Interp, src: &str, o: &Opts, k: usize, n: usize, fps: usize)
     let open = it.scene.render.shutter.min(rl(1.0));
     let moments = if open > rl(0.0) && !it.scene.render.fast { (it.scene.render.spp / 2).max(1).min(32) } else { 1 };
     let r = &it.scene.render;
-    let (look, mut air) = ((r.width, r.height, r.transparent, r.spp.plus(moments).minus(1) / moments), it.scene.air);
+    let (mut look, mut air) = ((r.width, r.height, r.transparent, r.spp), it.scene.air);
+    let (most, mut moments) = (moments, moments);
+    if most > 1 {
+        // As many as it takes for what moves to go 1.5 pixels between them, or 2 if they get few samples.
+        let mut was = std::mem::replace(&mut it.scene, Scene::new());
+        std::mem::swap(&mut was.images, &mut it.scene.images);
+        let (mut far, mut at, mut r) = (rl(0.0), open * 0.4, Ok(()));
+        while at < open * 1.1 && r.is_ok() {
+            r = prepare_frame(it, src, o, at + k.f64(), n, fps, true);
+            far = fmax(far, render::travel(&was, &it.scene, &it.held) * open / at);
+            at = at + open * 0.6;
+        }
+        let_go(was);
+        r?;
+        let far = fmin(far, rl(99.0));
+        moments = (far / 1.5).to_usize().min((far / 2.0).to_usize().max(look.3 / 7)).min(most.minus(1)).plus(1);
+    }
+    look.3 = look.3.plus(moments).minus(1) / moments.max(1);
     let mut sum = Vec::new();
     let mut j = 0;
     loop {
-        if moments > 1 {
+        if most > 1 {
             let at = open * (rl(j.f64()) + 0.5) / moments.f64() + k.f64();
             prepare_frame(it, src, o, at, n, fps, true)?;
             let sc = &mut it.scene;

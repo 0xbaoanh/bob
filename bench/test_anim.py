@@ -399,6 +399,27 @@ camera((0,-4,0), (0,0,0), fov=40)
                 for what in ("snow", "rain"):
                     run(f"p = box(1)\ns = {what}() if {when} else 0\nrender(size=(16,12), spp=8, shutter=1, fps=10)\n", "--render", Path(d) / "a.png")
 
+    def test_only_what_moves_takes_more_moments(self):
+        with TemporaryDirectory() as d:
+            pictures = []
+            for how in ("", ", shutter=0.5"):
+                run("p = box(1)\ncamera((3,-4,2), (0,0,0))\nrender(size=(48,32), spp=16, fps=10%s)\n" % how, "--render", Path(d) / "a.png")
+                pictures.append((Path(d) / "a.png").read_bytes())
+            self.assertEqual(*pictures)
+
+    def test_what_changes_at_once_is_mixed(self):
+        # Nothing moves, but a colour, a lamp, the sky or how clear a part is differs from one moment to the next.
+        for look, light in (("color=(%s,0.1,0.1)", ""), ("color=(0,0,0), alpha=%s", ""), ("color=(0,0,0), emissive=(0.5,0.5,0.5), emission=%s", ""), ("", 'light("area", at=(0,-4,1), look=(0,0,0), size=1, power=60, color=(%s,0.1,0.1))'), ("", "world(color=(%s,0.1,0.1))")):
+            red = []
+            for k in ("0.05", "0.9", "(0.9 if t > 0.02 else 0.05)"):
+                with TemporaryDirectory() as d:
+                    fill = lambda s: s % k if s else s
+                    run("p = box(1) | mat(%s)\nworld(color=(0.4,0.2,0.2))\n%s\ncamera((0,-4,0), (0,0,0))\nrender(size=(16,16), spp=32, fps=10, frames=2, shutter=0.5, ground=false, tonemap=none, threads=1)\n" % (fill(look), fill(light)), "--render", Path(d) / "a.y4m")
+                    red.append((Path(d) / "a.y4m").read_bytes().split(b"FRAME\n")[1][8 * 16 + 8])
+            low, high = sorted(red[:2])
+            self.assertGreater(high - low, 20, (look, light))
+            self.assertTrue(low + 3 < red[2] < high - 3, (look, light, red))
+
     def test_edges_of_what_moves_are_soft(self):
         soft = lambda row: sum(min(row) + 25 < v < max(row) - 25 for v in row)
         for tex in ("", "yes"):
