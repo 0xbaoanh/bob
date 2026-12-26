@@ -1108,7 +1108,7 @@ fn left_out(sc: &mut Scene, chosen: &Vec<usize>) {
         }
     }
     if n > 0 {
-        put!(left, m!(": add --scene to write all parts"));
+        put!(left, t!(": add --scene to write all parts"));
         sc.warn.put(left);
     }
 }
