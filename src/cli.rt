@@ -1415,11 +1415,6 @@ fn load_file(path: String) -> Result<read::Loaded, Fail> {
         if k > 1 {
             finish(m, rl(0.0), &mut f.why);
         }
-        // Its UVs go on its triangles, however its faces are cut into them.
-        if f.why.is_empty() {
-            m.hold();
-            m.drape(None);
-        }
     }
     free!(data);
     if f.why.is_empty() { Ok(all) } else { Err(words!(f.path, f.why)) }
@@ -1438,6 +1433,11 @@ fn finish(m: &mut Mesh, least: Real, why: &mut String) {
     if why.is_empty() {
         let (lo, hi) = m.bbox();
         weld(m, 1e-6 * fmax(least, hi.sub(lo).len()));
+        if m.verts.len() < n {
+            // The UVs go where the points are now.
+            m.hold();
+            m.drape(None);
+        }
     }
 }
 
@@ -1506,10 +1506,10 @@ fn load_mesh(data: &Vec<u8>, stl: bool, f: &mut read::Loaded, m: &mut Mesh) {
     if cut {
         put!(*why, ": the STL file is cut short");
     }
-    finish(m, rl(1.0), why);
-    if has && why.is_empty() {
+    if has {
         m.mat.set(None, on);
     }
+    finish(m, rl(1.0), why);
 }
 
 /// Evaluates the script, reading mesh files it asks for into `it.assets` and rerunning until
