@@ -2252,7 +2252,7 @@ impl<'a> Ctx<'a> {
         for (p, n) in [(p.x, n.x), (p.y, n.y), (p.z, n.z)] {
             // Walls like to lie on whole numbers.
             for v in [p * k + 0.371, n * 1.4 + 0.5] {
-                h = (h ^ v.floor().to_i64_in() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                h = (h ^ v.floor().to_i64_in().cast_unsigned()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
                 h ^= h >> 29;
             }
         }
@@ -2268,7 +2268,7 @@ impl<'a> Ctx<'a> {
             return None;
         }
         let of = |k: usize| rl(k.f64());
-        Some(v3(of(a & SUMS), of(b & SUMS), of(c & SUMS)).mul(rl(1.0) / (n.f64_in() * SPOT * self.exp)))
+        Some(v3(of(a & SUMS), of(b & SUMS), of(c & SUMS)).mul(rl(1.0) / (rl(n.f64_in()) * SPOT * self.exp)))
     }
 
     /// The (u, v) where a ray `fp` metres wide met a surface, with how much of the picture that
@@ -3055,9 +3055,9 @@ fn trace(c: &Ctx, mut o: V3, mut d: V3, rng: &mut Rng, st: &mut Stack) -> (V3, V
     }
     if let Some(((at, mark), was, by)) = note {
         let v = l.sub(was);
-        for (k, (v, by)) in [(v.x, by.x), (v.y, by.y), (v.z, by.z)].into_iter().enumerate() {
+        for (at, v, by, mark) in [(at, v.x, by.x, 1 << 40), (at.plus(1), v.y, by.y, mark & !SUMS), (at.plus(2), v.z, by.z, mark << 24 & !SUMS)] {
             let v = (clamp(v / by * c.exp, rl(0.0), rl(4000.0)) * SPOT + 0.5).to_usize();
-            c.spots.at(at.plus(k)).fetch_add(([1 << 40, mark & !SUMS, mark << 24 & !SUMS][k]).wrapping_add(v), Ordering::Relaxed);
+            c.spots.at(at).fetch_add(mark.wrapping_add(v), Ordering::Relaxed);
         }
     }
     (l, albedo, normal, far)
