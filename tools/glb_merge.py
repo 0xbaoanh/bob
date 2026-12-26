@@ -39,6 +39,8 @@ def alone(doc):
             continue
         mesh, m = doc['meshes'][node['mesh']], node_matrix(node)
         prim = mesh['primitives'][0]
+        if 'material' in prim and doc['materials'][prim['material']].get('alphaMode') == 'BLEND':
+            continue  # viewers draw see-through parts one by one, from the back to the front
         volume = sum(m[k] * (m[4 + (k + 1) % 3] * m[8 + (k + 2) % 3] - m[4 + (k + 2) % 3] * m[8 + (k + 1) % 3]) for k in range(3))
         if len(mesh['primitives']) == 1 and mesh.keys() <= {'name', 'primitives'} and prim.keys() <= {'attributes', 'indices', 'material', 'mode'} \
                 and 'indices' in prim and prim.get('mode', 4) == 4 and {'POSITION', 'NORMAL'} <= prim['attributes'].keys() and volume > 0:
