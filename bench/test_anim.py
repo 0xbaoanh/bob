@@ -399,6 +399,14 @@ camera((0,-4,0), (0,0,0), fov=40)
                 for what in ("snow", "rain"):
                     run(f"p = box(1)\ns = {what}() if {when} else 0\nrender(size=(16,12), spp=8, shutter=1, fps=10)\n", "--render", Path(d) / "a.png")
 
+    def test_only_what_moves_takes_more_moments(self):
+        with TemporaryDirectory() as d:
+            pictures = []
+            for how in ("", ", shutter=0.5"):
+                run("p = box(1)\ncamera((3,-4,2), (0,0,0))\nrender(size=(48,32), spp=16, fps=10%s)\n" % how, "--render", Path(d) / "a.png")
+                pictures.append((Path(d) / "a.png").read_bytes())
+            self.assertEqual(*pictures)
+
     def test_edges_of_what_moves_are_soft(self):
         soft = lambda row: sum(min(row) + 25 < v < max(row) - 25 for v in row)
         for tex in ("", "yes"):
