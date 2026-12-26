@@ -37,9 +37,12 @@ class Film(unittest.TestCase):
         true, = self.frames(300, 1)
         far = lambda p: (sum((x - y) ** 2 for x, y in zip(p, true)) / len(true)) ** 0.5
         films = []
-        for spp in (8, 16):
+        # Single pictures and films share their code, so what is wrong in both shows only against fixed limits:
+        # what 1.3.1 had in films, 1.544 and 1.478, and 2 to 4 percent more.
+        for spp, most in ((8, 1.6), (16, 1.5)):
             one, film = far(self.frames(spp, 1)[0]), far(self.frames(spp, 2)[1])
             self.assertLessEqual(film, one)
+            self.assertLess(film, most, f"{spp} samples")
             films.append(film)
         self.assertLess(films[1], films[0] * 0.9)
 
