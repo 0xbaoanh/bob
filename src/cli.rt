@@ -1499,6 +1499,11 @@ fn finish(m: &mut Mesh, least: Real, why: &mut String) {
     if why.is_empty() {
         let (lo, hi) = m.bbox();
         weld(m, 1e-6 * fmax(least, hi.sub(lo).len()));
+        if m.verts.len() < n {
+            // The UVs go where the points are now.
+            m.hold();
+            m.drape(None);
+        }
     }
 }
 
@@ -1548,7 +1553,7 @@ fn load_mesh(data: &Vec<u8>, stl: bool, f: &mut read::Loaded, m: &mut Mesh) {
                     if !vt.is_empty() {
                         let mut g = line_face(line, vt.len(), 1);
                         has = has || !g.is_empty();
-                        uv::face(&f, &g, &m.verts, &vt, &mut on);
+                        uv::face(m, &f, &g, &vt, &mut on);
                         free!(g);
                     }
                     m.faces.put(f);
@@ -1567,13 +1572,10 @@ fn load_mesh(data: &Vec<u8>, stl: bool, f: &mut read::Loaded, m: &mut Mesh) {
     if cut {
         put!(*why, ": the STL file is cut short");
     }
-    finish(m, rl(1.0), why);
-    if has && why.is_empty() {
+    if has {
         m.mat.set(None, on);
-        // On its triangles, however its faces are cut into them.
-        m.hold();
-        m.drape(None);
     }
+    finish(m, rl(1.0), why);
 }
 
 /// Evaluates the script, reading mesh files it asks for into `it.assets` and rerunning until

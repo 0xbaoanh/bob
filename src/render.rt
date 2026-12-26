@@ -2442,13 +2442,18 @@ fn intersect_scene(c: &Ctx, o: V3, d: V3, tmax: Real, st: &mut Stack) -> Option<
     let mut best_t = tmax;
     let mut surf: Option<Surf> = None;
     let mut dummy = V3::zero();
-    if let Some(h) = c.bvh.traverse(o, d, tmax, None, &mut dummy, st) {
+    // Strands hide most of what is under them.
+    let mut hit = if c.hair.tris.is_empty() { None } else { c.hair.strands(o, d, tmax, false, &mut dummy, st) };
+    let mut fur = hit.is_some();
+    if let Some(h) = &hit {
         best_t = h.t;
-        surf = Some(c.met(&h, o, d, false, rl(0.0)));
     }
-    if let Some(h) = if c.hair.tris.is_empty() { None } else { c.hair.strands(o, d, best_t, false, &mut dummy, st) } {
+    if let Some(h) = c.bvh.traverse(o, d, best_t, None, &mut dummy, st) {
         best_t = h.t;
-        surf = Some(c.met(&h, o, d, true, rl(0.0)));
+        (hit, fur) = (Some(h), false);
+    }
+    if let Some(h) = &hit {
+        surf = Some(c.met(h, o, d, fur, rl(0.0)));
     }
     if let Some((gz, gm)) = c.ground {
         if d.z.abs() > rl(1e-12) {
@@ -2749,9 +2754,9 @@ fn trace(c: &Ctx, mut o: V3, mut d: V3, rng: &mut Rng, st: &mut Stack) -> (V3, V
         let raw = &(*c.mats.at(s.mat));
         let eps = 1e-5 * (1.0 + s.p.len());
         // Alpha cutout / blend: passing straight through is not a bounce and
-        // leaves emission and denoiser guides for the surface behind it.
+        // leaves emission and denoiser guides for the surface behind it. The strands on a part have none.
         let alpha = clamp(raw.alpha, rl(0.0), rl(1.0));
-        if alpha < rl(1.0) && (alpha <= rl(0.0) || rng.f() >= alpha) {
+        if alpha < rl(1.0) && s.on.0 < STRAND && (alpha <= rl(0.0) || rng.f() >= alpha) {
             if passes >= 64 {
                 break;
             }

@@ -192,6 +192,13 @@ arm = _arm | bind(pose(rig, upper=(0,90*%s,0), lower=(0,-40*%s,0)))
         self.assertEqual(own, picture(BALL + " | fur(length=0.02)\n" + cam))
         self.assertLess(apart(coat, own), 0.75 * apart(skin, own))
 
+    def test_a_part_that_is_not_seen_has_strands(self):
+        def coat(more):
+            return picture(BALL + more + "\ncamera((0,-0.9,0.1), (0,0,0), fov=17)\n" + EVEN + LOOK)
+        seen, unseen, none = coat(" | fur(length=0.02)"), coat(" | mat(alpha=0) | fur(length=0.02)"), coat(" | mat(alpha=0)")
+        self.assertLess(apart(seen, unseen), 10)
+        self.assertGreater(apart(none, unseen), 30)
+
     def test_wrong_values_are_told(self):
         for args, told in (("length=-1", "'length' must be 0 to"), ("density=50", "'density' must be 0 to 20"), ("lift=2", "'lift' must be 0 to 1"),
                            ("curl=-0.1", "'curl' must be 0 to 1"), ('clump="a"', "'clump' must be a number"), ('color="nocolor"', "'color' must be"),

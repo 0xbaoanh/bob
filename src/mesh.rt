@@ -20,7 +20,7 @@ pub struct Img {
     pub raw: Vec<u32>,
     /// Smaller copies of the picture that may follow (see `shrink`), after as many `tones` as there are: what
     /// each value of the first three is, in a file without the fourth.
-    pub px: Vec<V3>,
+    pub px: Vec<[f32; 3]>,
     pub tones: usize,
     /// Its path, after a 1 or 0 for whether it has those and one for whether it is a colour.
     pub of: String,
@@ -36,11 +36,15 @@ impl Img {
     pub fn at(&self, i: usize) -> V3 {
         // Past the smallest copy is the smallest.
         let i = i.min(self.len().minus(1));
-        let Some(c) = self.raw.get(i) else { return *self.px.at(i.minus(self.raw.len()).plus(self.tones)) };
+        let px = |i: usize| self.px.at(i).map(|x| rl(f64::from(x)));
+        let Some(c) = self.raw.get(i) else {
+            let [r, g, b] = px(i.minus(self.raw.len()).plus(self.tones));
+            return v3(r, g, b);
+        };
         let e = (c >> 24) as u64;
         let (r, g, b) = (*c & 255, (c >> 8) & 255, (c >> 16) & 255);
         if self.tones > 0 {
-            let of = |k: u32| self.px.at(k as usize).x;
+            let of = |k: u32| px(k as usize)[0];
             return v3(of(r), of(g), of(b));
         }
         v3(rl(r as f64), rl(g as f64), rl(b as f64)).mul(if e == 0 { rl(0.0) } else { rl(f64::from_bits(e.plus(887) << 52)) })
@@ -60,6 +64,12 @@ impl Img {
     #[inline(never)]
     fn pixel(&self, at: &(usize, usize, usize), x: usize, y: usize) -> V3 {
         self.at(at.0.plus(y.modulo(at.2).times(at.1)).plus(x.modulo(at.1)))
+    }
+
+    /// Adds a pixel to the smaller copies.
+    #[inline(never)]
+    pub fn add(&mut self, c: V3) {
+        self.px.push([c.x.to_f32(), c.y.to_f32(), c.z.to_f32()]);
     }
 
     /// How many pixels there are, those of the smaller copies too.
@@ -797,7 +807,7 @@ fn bends(a: V3, b: V3, n: V3, l: Real) -> bool {
 
 /// warped_quad of quad f, or FLAT for one that is convex and planar with no corner on a side.
 #[inline(never)]
-fn quad_split(m: &Mesh, f: &Vec<u32>) -> usize {
+pub fn quad_split(m: &Mesh, f: &Vec<u32>) -> usize {
     let p0 = (*m.verts.at((*f.at(0)) as usize));
     let p1 = (*m.verts.at((*f.at(1)) as usize));
     let p2 = (*m.verts.at((*f.at(2)) as usize));
