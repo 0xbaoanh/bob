@@ -6067,7 +6067,10 @@ pub fn spec_text(t: &str) -> String {
     // of names in the core. Where one after the core is about it, those set in below it belong to it.
     let core = find(x, "\n@", 0).unwrap_or(0);
     let mut out = String::new();
-    for own in [true, false] {
+    let mut turn = 0;
+    while turn < 2 {
+        let own = turn == 0;
+        turn = turn.up();
         // How far the line that is about it is set in.
         let (mut i, mut on) = (0, 9);
         while i < x.len() {

@@ -401,9 +401,14 @@ impl<'a> Gltf<'a> {
             return out;
         }
         while out.len() < count {
-            let x = |k: usize| if k < n { number(b, i.wrapping_add(size.wrapping_mul(k)), t, false) / top } else { rl(0.0) };
+            let mut x = [rl(0.0); 3];
+            let mut k = 0;
+            while k < n.min(3) {
+                x[k % 3] = number(b, i.wrapping_add(size.wrapping_mul(k)), t, false) / top;
+                k = k.up();
+            }
             // Of a signed type the lowest number stands for -1 too, as the one above it.
-            let p = v3(x(0), x(1), x(2)).max(V3::splat(if top > 1.0 { rl(-1.0) } else { rl(-1e300) }));
+            let p = v3(x[0], x[1], x[2]).max(V3::splat(if top > 1.0 { rl(-1.0) } else { rl(-1e300) }));
             // Two are a UV, as `More::uv` has them: here v runs down.
             out.put(if n == 2 { v3(p.x, 1.0 - p.y, rl(1.0)) } else { p });
             i = i.wrapping_add(step);
