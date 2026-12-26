@@ -726,7 +726,8 @@ fn render_image(sc: &Scene, o: &Opts, sum: &mut render::Rows, moment: usize, las
 #[inline(never)]
 fn picture(it: &mut Interp, src: &str, o: &Opts, k: usize, n: usize, fps: usize) -> Result<render::Image, Fail> {
     let t = std::time::Instant::now();
-    prepare_frame(it, src, o, rl(k.f64()), n, fps, n > 1)?;
+    let now = rl(k.f64());
+    prepare_frame(it, src, o, now, n, fps, n > 1)?;
     // With shutter=, the frame is the mean of moments spread over the time that the shutter is open.
     let open = it.scene.render.shutter.min(rl(1.0));
     let moments = if open > rl(0.0) && !it.scene.render.fast { (it.scene.render.spp / 2).max(1).min(32) } else { 1 };
@@ -735,11 +736,12 @@ fn picture(it: &mut Interp, src: &str, o: &Opts, k: usize, n: usize, fps: usize)
     let (most, mut moments) = (moments, moments);
     if most > 1 {
         // As many as it takes for what moves to go 1.5 pixels between them, or 2 if they get few samples.
-        let mut was = std::mem::replace(&mut it.scene, Scene::new());
+        let mut was = Scene::new();
+        std::mem::swap(&mut was, &mut it.scene);
         std::mem::swap(&mut was.images, &mut it.scene.images);
         let (mut far, mut at, mut r) = (rl(0.0), open * 0.4, Ok(()));
         while at < open * 1.1 && r.is_ok() {
-            r = prepare_frame(it, src, o, at + k.f64(), n, fps, true);
+            r = prepare_frame(it, src, o, now + at, n, fps, true);
             far = fmax(far, render::travel(&was, &it.scene, &it.held) * open / at);
             at = at + open * 0.6;
         }
@@ -749,16 +751,17 @@ fn picture(it: &mut Interp, src: &str, o: &Opts, k: usize, n: usize, fps: usize)
         moments = (far / 1.5).to_usize().min((far / 2.0).to_usize().max(look.3 / 7)).min(most.minus(1)).plus(1);
     }
     look.3 = look.3.plus(moments).minus(1) / moments.max(1);
+    let count = moments.f64();
     let mut sum = Vec::new();
     let mut j = 0;
     loop {
         if most > 1 {
-            let at = open * (rl(j.f64()) + 0.5) / moments.f64() + k.f64();
+            let at = open * (rl(j.f64()) + 0.5) / count + now;
             prepare_frame(it, src, o, at, n, fps, true)?;
             let sc = &mut it.scene;
             let r = &mut sc.render;
             // What falls crosses the air for its part of the time.
-            r.shutter = open / moments.f64();
+            r.shutter = open / count;
             // One picture: its size, its samples, and whether it snows, stay as at its start.
             (r.width, r.height, r.transparent, r.spp) = look;
             if (sc.air.much > rl(0.0)) != (air.much > rl(0.0)) {
