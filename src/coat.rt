@@ -73,7 +73,7 @@ fn weave(m: &mut Mesh, a: u32, c: u32, code: u64) {
     while code > 0 {
         calm();
         let at = |k: u32| {
-            let d = (code >> k) as u32 & 7;
+            let d = (code >> k & 7) as u32;
             if d < 4 { a.wrapping_add(d).wrapping_sub(1) } else { c.wrapping_add(d).wrapping_sub(4) }
         };
         m.tri(at(0), at(3), at(6));
