@@ -372,6 +372,7 @@ fn widen(nodes: &Vec<Node>, first: &Vec<u32>) -> Vec<Wide> {
         wides.push(w);
         i = i.up();
     }
+    free!(todo);
     wides
 }
 
@@ -384,7 +385,7 @@ fn split(boxes: &mut [Bin], from: usize, deep: usize, at: (Bin, Bin), most: usiz
     // A vector, as the compiler unrolls loops over an array of known length.
     const B: usize = 12;
     const MANY: usize = 1 << 14;
-    let mut bins = filled(B * 3, (none(), 0usize, none()));
+    let mut bins = vec![(none(), 0usize, none()); B * 3];
     let mut nodes: Vec<Node> = Vec::with_capacity(boxes.len());
     // Work stack: the node it is the second of, start, end, how deep it is, and the boxes as in `at`.
     let mut stack = Vec::new();
@@ -518,7 +519,6 @@ impl Bvh {
             let b = both(both(boxed(t.p0, r, n), boxed(t.p0.add(t.e1), r, n)), boxed(c, r, n));
             (all, mids) = (both(all, b), both(mids, middle(b)));
             let _ = boxes.push_within_capacity(b);
-            crate::math::discard(b);
         }
         let nodes = split(&mut boxes, 0, 0, (all, mids), if hair { 8 } else { 4 }, if threads > 1 { threads.times(2) } else { 1 });
         let mut idx = room(n);
@@ -547,7 +547,7 @@ impl Bvh {
         } else {
             (qs, first) = quads(&nodes, &tris, &idx);
         }
-        discard(idx);
+        free!(idx);
         let wides = widen(&nodes, &first);
         Bvh { wides, quads: qs, locks: ls, tris, attrs }
     }
@@ -1365,7 +1365,7 @@ fn photo(m: &Material, imgs: &Vec<Img>, p: V3, n: V3, base: V3, rough: Real, uv:
         } else {
             v3(t(k, t1).lum() - c.lum(), t(k, t2).lum() - c.lum(), m.bump)
         };
-        r.2 = n.sub(t1.mul(g.x).add(t2.mul(g.y)).mul(g.z)).norm();
+        r.2 = n.sub_far(&t1.mul_far(g.x).add_far(&t2.mul_far(g.y)).mul_far(g.z)).norm();
     }
     r
 }
@@ -2129,7 +2129,7 @@ impl<'a> Env<'a> {
                 env.cdf.put(tot);
             }
         }
-        env.from = near(&env.cdf);
+        renew(&mut env.from, near(&env.cdf));
         env
     }
 
@@ -2218,13 +2218,16 @@ struct Ctx<'a> {
     hair: Bvh, // the strands of all coats
     air: Air,
     fall: Rows, // the flakes or drops in the picture (see `drift`)
-    /// What light leaves the spots of the scene that light from others falls on, for each the sums of three colours
-    /// and how many they are of. The first pass over a picture fills it, `known` then: the paths of the second end there.
+    /// What light leaves the spots of the scene that light from others falls on, three numbers each: how many
+    /// there are and the sum of red, the sum of the marks and of green, and that of blue. The first pass over a picture fills it, the paths of the second end there.
     /// Sums of whole numbers are the same in any order.
     spots: Vec<AtomicUsize>,
-    known: bool,
+    /// How many paths have to tell of a spot; 0 in the first pass.
+    known: usize,
 }
 
+/// How finely `spots` counts white.
+const SPOT: f64 = 4096.0;
 /// `Surf::on` counts the pieces of strands from here.
 const STRAND: usize = 1 << 40;
 /// What it is for a flake or a drop in the air.
@@ -2249,17 +2252,18 @@ impl<'a> Ctx<'a> {
                 h ^= h >> 29;
             }
         }
-        ((h as usize).modulo(self.spots.len() / 4).times(4), (h >> 52) as usize)
+        ((h as usize).modulo(self.spots.len() / 3).times(3), (h >> 52) as usize)
     }
 
     /// The light that `spot` gives off, if enough paths know.
     fn light(&self, (at, mark): (usize, usize)) -> Option<V3> {
-        let of = |k: usize| self.spots.at(at.plus(k)).load(Ordering::Relaxed);
-        let n = of(3) >> 40;
-        if n < 16 || of(3) != n.wrapping_mul(1 << 40 | mark) {
+        let [a, b, c] = [0, 1, 2].map(|k| self.spots.at(at.plus(k)).load(Ordering::Relaxed));
+        let n = a >> 44;
+        if n < self.known || b >> 52 != n.wrapping_mul(mark) & 0xfff {
             return None;
         }
-        Some(v3(rl(of(0).f64()), rl(of(1).f64()), rl(of(2).f64())).mul(rl(1.0) / (n.f64_in() * 65536.0)))
+        let of = |k: usize| rl(k.f64());
+        Some(v3(of(a & (1 << 44) - 1), of(b & (1 << 52) - 1), of(c)).mul(rl(1.0) / (n.f64_in() * SPOT * self.exp)))
     }
 
     /// The (u, v) where a ray `fp` metres wide met a surface, with how much of the picture that
@@ -2482,7 +2486,7 @@ fn shadow(c: &Ctx, o: V3, d: V3, tmax: Real, st: &mut Stack) -> V3 {
 /// Picks an emissive triangle by emitted power and a uniform point on it:
 /// (direction, distance, radiance, solid-angle pdf).
 #[inline(never)]
-fn sample_emitter(c: &Ctx, p: V3, rng: &mut Rng) -> Option<(V3, Real, V3, Real)> {
+fn sample_emitter(c: &Ctx, p: V3, rng: &mut Rng) -> Option<LightSample> {
     let lo = pick(&c.emit_cdf, &c.emit_near, rng.f());
     let k = (*c.emit_tri.at(lo)) as usize;
     let t = &(*c.bvh.tris.at(k));
@@ -2507,7 +2511,7 @@ fn sample_emitter(c: &Ctx, p: V3, rng: &mut Rng) -> Option<(V3, Real, V3, Real)>
     let pdf = le.lum() * dist2 / (c.emit_total * cos_l);
     let plain = mt.ti[0] == 0 && (mt.sk == 0 || (mt.sk != SH_WINDOWS && mt.lit <= rl(0.0)));
     let le = if plain { le } else { c.material(mi, q, ng, (k, r1 * (1.0 - r2), r1 * r2), wi, rl(1e3), rl(0.0)).0.emit };
-    Some((wi, dist * (1.0 - 1e-5), le, pdf))
+    Some(LightSample { wi, dist: dist * (1.0 - 1e-5), radiance: le.mul(1.0 / pdf), pdf })
 }
 
 /// A path split off to be traced later: origin, direction, throughput, depth.
@@ -2567,6 +2571,42 @@ fn walk(c: &Ctx, raw: &Material, alb: V3, p: V3, ng: V3, n: V3, wo: V3, ior: Rea
         d = v3(x, y, z);
     }
     None
+}
+
+/// Where light is scattered on a path: by what, which way that faces, whence it is seen, how likely each way of
+/// scattering is, what is left of the path's light, and whether it is a strand.
+#[derive(Clone, Copy)]
+struct Here<'a> {
+    m: &'a Mat,
+    n: V3,
+    ng: V3,
+    wo: V3,
+    p: V3,
+    lp: (Real, Real, Real),
+    beta: V3,
+    bounce: usize,
+    fur: bool,
+}
+
+/// What the path at s gets of the light `ls`, if nothing is in its way; it stands for `many`.
+#[inline(never)]
+fn send(c: &Ctx, s: &Here, ls: &LightSample, many: Real, rng: &mut Rng, st: &mut Stack) -> V3 {
+    let zero = V3::zero();
+    // Light reaches a strand from all round.
+    if ls.wi.dot(s.ng) <= rl(if s.m.lam > 1 { -2.0 } else { 0.0 }) {
+        return zero;
+    }
+    let (f, of) = eval_opaque(s.m, s.n, s.wo, ls.wi);
+    if f.max_comp() <= rl(0.0) {
+        return zero;
+    }
+    let v = s.beta.hadamard(f).hadamard(ls.radiance);
+    let more = worth(c, v.mul(many), s.bounce, s.fur, rng);
+    if more <= rl(0.0) {
+        return zero;
+    }
+    let w = if ls.pdf > rl(0.0) { power_heuristic(ls.pdf, pdf_opaque(s.m, s.n, s.wo, ls.wi, s.lp, of)) } else { rl(1.0) };
+    acc(zero, v.hadamard(shadow(c, s.p, ls.wi, ls.dist, st).mul(more)).mul(w), s.bounce >= 1, c.clamp)
 }
 
 /// Returns (radiance, denoiser albedo, denoiser normal, and how far off). The guide
@@ -2853,16 +2893,18 @@ fn trace(c: &Ctx, mut o: V3, mut d: V3, rng: &mut Rng, st: &mut Stack) -> (V3, V
                 beta = beta.mul(1.0 / (1.0 - 0.5 * sw));
             }
         }
-        // Light that has been scattered widely ends where it is known what comes from there.
-        if blur > rl(0.0) && m.lam == 0 && !c.spots.is_empty() {
+        // Light that has been scattered widely ends where it is known what comes from there. What is very near has too
+        // many small spots.
+        if blur > rl(0.0) && m.lam == 0 && th > far * 0.15 && !c.spots.is_empty() {
             let at = c.spot(sp, sng, th);
             let by = beta.hadamard(m.base.add(V3::splat(rl(0.04))));
-            if let (Some(v), true) = (c.light(at), c.known) {
+            if c.known == 0 {
+                if bounce == 1 && np == 0 {
+                    note = Some((at, l, by));
+                }
+            } else if let Some(v) = c.light(at) {
                 l = l.add(by.hadamard(v));
                 break;
-            }
-            if bounce == 1 && np == 0 && !c.known {
-                note = Some((at, l, by));
             }
         }
         // Direct lighting (next-event estimation), MIS against BSDF sampling.
@@ -2881,6 +2923,7 @@ fn trace(c: &Ctx, mut o: V3, mut d: V3, rng: &mut Rng, st: &mut Stack) -> (V3, V
             }
         }
         let mark = if few || picks < all { rng.f() } else { rl(0.0) };
+        let here = Here { m: &m, n, ng: sng, wo, p: po, lp, beta, bounce, fur };
         let mut i = 0;
         while i < picks {
             let (mut k, mut many) = (i, rl(1.0));
@@ -2909,58 +2952,28 @@ fn trace(c: &Ctx, mut o: V3, mut d: V3, rng: &mut Rng, st: &mut Stack) -> (V3, V
                 many = sum / (some * picks.f64_in());
             }
             let lt = c.lights.at(k);
-            if let Some(ls) = sample_light(lt, sp, rng) {
-                if ls.wi.dot(sng) <= back {
-                    continue;
+            if let Some(mut ls) = sample_light(lt, sp, rng) {
+                if few {
+                    (ls.radiance, many) = (ls.radiance.mul(many), rl(1.0));
                 }
-                let (f, of) = eval_opaque(&m, n, wo, ls.wi);
-                if f.max_comp() <= rl(0.0) {
-                    continue;
-                }
-                let v = beta.hadamard(f).hadamard(ls.radiance);
-                let more = worth(c, v.mul(many), bounce, fur, rng);
-                if more <= rl(0.0) {
-                    continue;
-                }
-                let tr = shadow(c, po, ls.wi, ls.dist, st).mul(more);
-                if tr.max_comp() > rl(0.0) {
-                    let w = if ls.pdf > rl(0.0) { power_heuristic(ls.pdf, pdf_opaque(&m, n, wo, ls.wi, lp, of)) } else { rl(1.0) };
-                    let w = if few { w * many } else { w };
-                    let v = v.hadamard(tr).mul(w);
-                    // One in place of many counts for them only after the limit.
-                    l = if picks < all { l.add(acc(V3::zero(), v, bounce >= 1, c.clamp).mul(many)) } else { acc(l, v, bounce >= 1, c.clamp) };
-                }
+                // One in place of many counts for them only after the limit.
+                l = l.add(send(c, &here, &ls, many, rng, st).mul(many));
             }
         }
         // One sample of the environment image.
         if !c.env.img.is_none() {
             let wi = c.env.sample(rng);
-            if wi.dot(sng) > back {
-                let (f, of) = eval_opaque(&m, n, wo, wi);
-                if f.max_comp() > rl(0.0) {
-                    let at = c.env.pix(wi);
-                    let epdf = c.env.pdf(wi, at);
-                    let tr = if epdf > rl(0.0) { shadow(c, po, wi, rl(1e30), st) } else { V3::zero() };
-                    if tr.max_comp() > rl(0.0) {
-                        let w = power_heuristic(epdf, pdf_opaque(&m, n, wo, wi, lp, of));
-                        l = acc(l, beta.hadamard(f).hadamard(c.env.le(at)).hadamard(tr).mul(w / epdf), bounce >= 1, c.clamp);
-                    }
-                }
+            let at = c.env.pix(wi);
+            let pdf = c.env.pdf(wi, at);
+            if pdf > rl(0.0) {
+                let ls = LightSample { wi, dist: rl(1e30), radiance: c.env.le(at).mul(1.0 / pdf), pdf };
+                l = l.add(send(c, &here, &ls, rl(1.0), rng, st));
             }
         }
         // One sample of the emissive triangles, chosen by power.
         if c.emit_total > rl(0.0) {
-            if let Some((wi, dist, le, lpdf)) = sample_emitter(c, sp, rng) {
-                let (f, of) = if wi.dot(sng) > back { eval_opaque(&m, n, wo, wi) } else { (V3::zero(), (n, rl(0.0))) };
-                if f.max_comp() > rl(0.0) {
-                    let v = beta.hadamard(f).hadamard(le).mul(1.0 / lpdf);
-                    let more = worth(c, v, bounce, fur, rng);
-                    let tr = if more > rl(0.0) { shadow(c, po, wi, dist, st).mul(more) } else { V3::zero() };
-                    if tr.max_comp() > rl(0.0) {
-                        let w = power_heuristic(lpdf, pdf_opaque(&m, n, wo, wi, lp, of));
-                        l = acc(l, v.hadamard(tr).mul(w), bounce >= 1, c.clamp);
-                    }
-                }
+            if let Some(ls) = sample_emitter(c, sp, rng) {
+                l = l.add(send(c, &here, &ls, rl(1.0), rng, st));
             }
         }
         // Sample the BSDF for the next direction.
@@ -3037,10 +3050,10 @@ fn trace(c: &Ctx, mut o: V3, mut d: V3, rng: &mut Rng, st: &mut Stack) -> (V3, V
     }
     if let Some(((at, mark), was, by)) = note {
         let v = l.sub(was);
-        for (k, v) in [v.x / by.x, v.y / by.y, v.z / by.z].into_iter().enumerate() {
-            c.spots.at(at.plus(k)).fetch_add((clamp(v, rl(0.0), rl(1000.0)) * 65536.0).to_usize(), Ordering::Relaxed);
+        for (k, (v, by)) in [(v.x, by.x), (v.y, by.y), (v.z, by.z)].into_iter().enumerate() {
+            let v = (clamp(v / by * c.exp, rl(0.0), rl(4000.0)) * SPOT + 0.5).to_usize();
+            c.spots.at(at.plus(k)).fetch_add([1 << 44, mark << 52, 0][k] + v, Ordering::Relaxed);
         }
-        c.spots.at(at.plus(3)).fetch_add(1 << 40 | mark, Ordering::Relaxed);
     }
     (l, albedo, normal, far)
 }
@@ -3116,13 +3129,13 @@ fn halo(c: &Ctx, o: V3, d: V3, tmax: Real, rng: &mut Rng, st: &mut Stack) -> V3 
             c.lights.at(i)
         } else {
             // Things that glow count as one lamp, at a point picked for this ray.
-            let Some((wi, r, le, pdf)) = sample_emitter(c, o, rng) else { break };
+            let Some(s) = sample_emitter(c, o, rng) else { break };
             let (z, zero) = (V3::zero(), rl(0.0));
-            own = RLight { kind: L_POINT, pos: o.add_far(&wi.mul(r)), dir: z, t: z, b: z, color: le, power: 4.0 * PI * r * r / fmax(pdf, rl(1e-9)), radius: zero, size: zero, size2: zero, cos_out: zero, cos_in: zero, cos_max: zero, le: z, camera: false, soft: 0 };
+            own = RLight { kind: L_POINT, pos: o.add_far(&s.wi.mul(s.dist)), dir: z, t: z, b: z, color: s.radiance, power: 4.0 * PI * s.dist * s.dist, radius: zero, size: zero, size2: zero, cos_out: zero, cos_in: zero, cos_max: zero, le: z, camera: false, soft: 0 };
             &own
         };
         i = i.plus(1);
-        let v = lamp.pos.sub(o);
+        let v = lamp.pos.sub_far(&o);
         let mid = v.dot(d);
         let h = fmax((v.len2() - mid * mid).abs().sqrt(), rl(0.02) / a.unit);
         let (a0, a1) = ((-mid / h).atan(), ((end - mid) / h).atan());
@@ -3134,7 +3147,7 @@ fn halo(c: &Ctx, o: V3, d: V3, tmax: Real, rng: &mut Rng, st: &mut Stack) -> V3 
         let p = o.add_far(&d.mul(t));
         let Some(s) = sample_light(lamp, p, rng) else { continue };
         // It drifts by in banks, which the wind takes along.
-        let q = p.mul(a.unit).sub(a.wind.mul(a.t));
+        let q = p.mul(a.unit).sub_far(&a.wind.mul(a.t));
         let k = wd.fog * if wd.fog_height > rl(0.0) { (-p.z / wd.fog_height).exp() } else { rl(1.0) } * (0.4 + 1.2 * noise_v(q.hadamard(vf(0.7, 0.7, 1.2))));
         let k = if a.low > rl(0.0) { k + 2.5 * a.low * (-p.z * a.unit / LOW).exp() * streaks(a, p) } else { k };
         let k = k * w * (-murk(wd.fog, wd.fog_height, o, d, t) - murk(a.low, rl(LOW) / a.unit, o, d, t)).exp() * ahead(s.wi.dot(d), rl(0.5));
@@ -3149,16 +3162,16 @@ fn halo(c: &Ctx, o: V3, d: V3, tmax: Real, rng: &mut Rng, st: &mut Stack) -> V3 
 /// is level, with rings where drops have just hit them. Gives the normal of the water.
 #[inline(never)]
 fn wet(a: &Air, m: &mut Mat, p: V3, n: V3) -> V3 {
-    let q = p.mul(a.unit);
+    let q = p.mul_far(a.unit);
     let k = a.wet * smooth_step(rl(-0.2), rl(0.5), n.z);
-    let pool = smooth_step(rl(0.62), rl(0.50), fbm(q.mul(rl(1.3)), 3) + 0.25 * (1.0 - a.wet)) * smooth_step(rl(0.95), rl(0.99), n.z) * k;
-    m.base = m.base.mul(1.0 - 0.45 * k * (1.0 - m.metallic));
+    let pool = smooth_step(rl(0.62), rl(0.50), fbm(q.mul_far(rl(1.3)), 3) + 0.25 * (1.0 - a.wet)) * smooth_step(rl(0.95), rl(0.99), n.z) * k;
+    m.base = m.base.mul_far(1.0 - 0.45 * k * (1.0 - m.metallic));
     m.rough = (m.rough * (1.0 - 0.6 * k)) * (1.0 - pool) + 0.02 * pool;
     if pool <= rl(0.0) {
         return n;
     }
     // In each square of 9 cm one drop after the other, each at its own place.
-    let q = q.mul(rl(11.0));
+    let q = q.mul_far(rl(11.0));
     let (x, y) = (q.x.floor(), q.y.floor());
     let age = a.t * 2.2 + hash(x.to_i64(), y.to_i64(), 0);
     let drops = age.floor();
@@ -3168,7 +3181,7 @@ fn wet(a: &Air, m: &mut Mat, p: V3, n: V3) -> V3 {
     let r = v.len();
     let ring = (r - age * 0.45) * 14.0;
     let up = 0.25 * (1.0 - age) * (-ring * ring).exp() * round(ring * 2.0).1;
-    n.lerp(v3(rl(0.0), rl(0.0), rl(1.0)).add(v.norm().mul(up)), pool).norm()
+    n.lerp(v3(rl(0.0), rl(0.0), rl(1.0)).add(v.norm().mul_far(up)), pool).norm()
 }
 
 /// The wind at the time `t` near p (in metres): how far its swirls have shifted what hangs in the air
@@ -3371,6 +3384,7 @@ fn strew(fall: &Rows, far: &Vec<f32>, spp: usize, w: usize, y: usize, out: &mut 
         set_pixel(out, x.plus(w.times(16)), w, pixel(&sum, x, w).mul(hides / fmax(of(3), rl(1e-9))), rl(0.0));
         *out.at_mut(x.plus(w.times(13))) = (1.0 - hides).to_f32();
     }
+    free!(sum);
 }
 
 /// How many of the samples at these depths are behind `depth`.
@@ -3616,7 +3630,7 @@ fn trace_rows(ctx: &Ctx, cam: &Cam, seed: u64, w: usize, h: usize, spp: usize, a
 fn meter(ctx: &Ctx, cam: &Cam, seed: u64, aspect: Real, threads: usize, drawn: &Rows, w: usize) -> Real {
     let (mut sum, mut n) = (rl(0.0), rl(1e-9));
     let small = (rl(30.0) * aspect).to_usize().clamp(8, 80);
-    let traced = if drawn.is_empty() { trace_rows(ctx, cam, seed, small, 30, 4, aspect, threads, None, rl(0.0)) } else { Vec::new() };
+    let mut traced = if drawn.is_empty() { trace_rows(ctx, cam, seed, small, 30, 4, aspect, threads, None, rl(0.0)) } else { Vec::new() };
     let (rows, w) = if drawn.is_empty() { (&traced, small) } else { (drawn, w.max(1)) };
     let w = w.max(1);
     let mut i = 0;
@@ -3629,7 +3643,7 @@ fn meter(ctx: &Ctx, cam: &Cam, seed: u64, aspect: Real, threads: usize, drawn: &
         }
         i = i.up();
     }
-    discard(traced);
+    free!(traced);
     sum / n
 }
 
@@ -3737,8 +3751,7 @@ fn pieces(m: &Mesh, vs: &Vec<V3>, ts: &Vec<u32>, tris: &Vec<Tri>, first: usize, 
             }
         }
     }
-    discard(slot);
-    discard(root);
+    free!(slot, root);
     for k in base..mats.len() {
         let (p, m, n) = (tex.at_mut(k), mats.at_mut(k), like.at_mut(k));
         let (d, x) = (p.3.sub(p.0), p.2.norm());
@@ -3772,7 +3785,7 @@ fn pieces(m: &Mesh, vs: &Vec<V3>, ts: &Vec<u32>, tris: &Vec<Tri>, first: usize, 
 /// a slightly different colour and gloss each.
 #[inline(never)]
 fn differ(mats: &mut Vec<Material>, like: &Vec<u64>) {
-    let ord = sort_order(like);
+    let mut ord = sort_order(like);
     let mut i = 0;
     while i < ord.len() {
         let key = *like.at(*ord.at(i));
@@ -3799,7 +3812,7 @@ fn differ(mats: &mut Vec<Material>, like: &Vec<u64>) {
             m.roughness = clamp(m.roughness * (1.0 + v * h(3)), rl(0.0), rl(1.0));
         }
     }
-    crate::math::discard(ord);
+    free!(ord);
 }
 
 /// Lamps behind windows hardly show by day: the more light the sun throws on the ground, the weaker.
@@ -3856,24 +3869,26 @@ fn lack(t: &Rows, w: usize, some: usize, spp: usize, exp: Real, y: usize) -> Vec
 /// The rows in two passes: the first tells how many samples each pixel gets in the second. A film's first
 /// is short, and a lone picture gets a tenth fewer in the second.
 fn two_passes(ctx: &mut Ctx, cam: &Cam, seed: u64, w: usize, h: usize, spp: usize, aspect: Real, threads: usize, film: bool) -> Rows {
-    let (some, part) = if film { (SOME, rl(1.0)) } else { (spp / 5 + 2, rl(0.77)) };
+    let (some, part) = if film { (SOME, rl(1.0)) } else { (spp / 3 + 2, rl(0.9)) };
     if !film {
-        for _ in 0..w.times(h).min(1 << 17).times(8) {
+        let n = (1usize << 16).times(3);
+        ctx.spots = room(n);
+        for _ in 0..n {
             calm();
             ctx.spots.put(AtomicUsize::new(0));
         }
     }
     let rows = trace_rows(ctx, cam, seed, w, h, some, aspect, threads, None, rl(0.0));
-    let more = par_rows(h, 1, threads, &Work::Lack(&rows, w, some, spp, ctx.exp));
-    ctx.known = true;
+    let mut more = par_rows(h, 1, threads, &Work::Lack(&rows, w, some, spp, ctx.exp));
+    ctx.known = 16;
     let mut sum = V3::zero();
     for r in &more {
         sum = sum.add(pixel(r, w, 1));
     }
     let rows = Mutex::new(rows);
     let out = trace_rows(ctx, cam, seed, w, h, some, aspect, threads, Some((&rows, &more)), part * sum.x / (sum.y + 1e-30));
-    discard(more);
-    discard(std::mem::take(&mut ctx.spots));
+    free!(more);
+    crate::math::empty(&mut ctx.spots);
     out
 }
 
@@ -4319,7 +4334,7 @@ pub fn render(sc: &Scene, parts: &Vec<&Mesh>, clock: &(dyn Fn(std::time::Instant
     }
     // Light crosses a glass of water through six surfaces or more before it reaches a lamp.
     let bounces = if rs.deep && mats.iter().any(|m| m.transmission > rl(0.5)) { 12 } else { rs.bounces };
-    let mut ctx = Ctx { bvh: &bvh, mats: &mats, lights: &rlights, world: &world, ground, bounces, clamp: rs.clamp, opaque: &opaque, tex: &tex, emit_tri: Vec::new(), emit_cdf: Vec::new(), emit_near: Vec::new(), exp: rl(1.0), few: if rs.frames > rl(1.0) { 16 } else { 8 }, emit_total: rl(0.0), pix: cam.tan_half * 2.0 / h.f64_in(), env: &env, edges: &edges, imgs: &sc.images, clear: rs.transparent, part: false, hair: Bvh::build(Vec::new(), Vec::new(), true, 1), air: Air { unit, ..sc.air }, fall: Vec::new(), spots: Vec::new(), known: false };
+    let mut ctx = Ctx { bvh: &bvh, mats: &mats, lights: &rlights, world: &world, ground, bounces, clamp: rs.clamp, opaque: &opaque, tex: &tex, emit_tri: Vec::new(), emit_cdf: Vec::new(), emit_near: Vec::new(), exp: rl(1.0), few: if rs.frames > rl(1.0) { 16 } else { 8 }, emit_total: rl(0.0), pix: cam.tan_half * 2.0 / h.f64_in(), env: &env, edges: &edges, imgs: &sc.images, clear: rs.transparent, part: false, hair: Bvh::build(Vec::new(), Vec::new(), true, 1), air: Air { unit, ..sc.air }, fall: Vec::new(), spots: Vec::new(), known: 0 };
     if sc.furry() {
         grow(&mut ctx, &cam, if rs.fast { 0 } else { threads });
     }
@@ -4337,7 +4352,7 @@ pub fn render(sc: &Scene, parts: &Vec<&Mesh>, clock: &(dyn Fn(std::time::Instant
             }
         }
     }
-    ctx.emit_near = near(&ctx.emit_cdf);
+    renew(&mut ctx.emit_near, near(&ctx.emit_cdf));
     let spp = if rs.spp < 1 { 1 } else { rs.spp };
     let mut rows = if rs.fast { draw::draw(&ctx, &cam, w, h, lo, hi, threads) } else { Vec::new() };
     if !rs.meter || rs.tonemap > 2 && rs.tonemap < 6 {
@@ -4369,12 +4384,12 @@ pub fn render(sc: &Scene, parts: &Vec<&Mesh>, clock: &(dyn Fn(std::time::Instant
         let cam_ref = &cam;
         let seed = sc.render.seed.wrapping_add((moment as u64).wrapping_mul(0x5851_F42D_4C95_7F2D));
         // A third of fewer than 32 tells a lone picture too little.
-        let traced = if ctx.exp > rl(0.0) && spp > (if held.film { SOME } else { 31 }) && !rs.transparent && moment == 0 && last && ctx.fall.is_empty() {
+        let traced = if ctx.exp > rl(0.0) && spp > SOME && !rs.transparent && moment == 0 && last && ctx.fall.is_empty() {
             two_passes(&mut ctx, cam_ref, seed, w, h, spp, aspect, threads, held.film)
         } else {
             trace_rows(&ctx, cam_ref, seed, w, h, spp, aspect, threads, None, rl(0.0))
         };
-        discard(std::mem::replace(&mut rows, traced));
+        renew(&mut rows, traced);
     }
     for (r, o) in rows.iter_mut().zip(sum.iter()) {
         // The last makes it the mean of the moments.
@@ -4384,9 +4399,8 @@ pub fn render(sc: &Scene, parts: &Vec<&Mesh>, clock: &(dyn Fn(std::time::Instant
         std::mem::swap(sum, &mut rows);
         rows.clear();
     }
-    discard(bvh);
-    discard(edges);
-    discard(opaque);
+    let_go(bvh);
+    free!(edges, opaque);
     let t_trace = clock() - t_start;
     let spp = spp.times(moment.plus(1));
     let h = if last { h } else { 0 };
@@ -4415,7 +4429,7 @@ pub fn render(sc: &Scene, parts: &Vec<&Mesh>, clock: &(dyn Fn(std::time::Instant
     let mut color = room(w.times(h));
     for (y, r) in rows.iter_mut().enumerate() {
         // Each row is freed once it is copied, so the frame is never held twice.
-        let r = std::mem::take(r);
+        let mut r = std::mem::take(r);
         for x in 0..w {
             let mut c = pixel(&r, x, w);
             if let Some(q) = fall.get(y) {
@@ -4432,8 +4446,9 @@ pub fn render(sc: &Scene, parts: &Vec<&Mesh>, clock: &(dyn Fn(std::time::Instant
             }
             color.put(c);
         }
+        free!(r);
     }
-    discard(fall);
+    free!(fall);
     let t_dn = clock() - t_start;
     // Bloom: auto turns on at night (a dark world with no sun).
     let bl = if rs.bloom >= rl(0.0) { rs.bloom } else if sc.world.sun_strength <= rl(0.0) && sc.world.horizon.max_comp() * sc.world.strength < rl(0.2) { rl(0.15) } else { rl(0.0) };
@@ -4456,8 +4471,7 @@ pub fn render(sc: &Scene, parts: &Vec<&Mesh>, clock: &(dyn Fn(std::time::Instant
     }
     let stats = cat!("render ", w, 'x', h, if rs.fast { " drawn (--fast)" } else { "" }, " spp=", spp, " bounces=", bounces, " tris=", ntris, " lights=", nlights, " threads=", threads, " bvh=", Fixed(t_bvh, 1), "ms trace=", Fixed(t_trace - t_bvh, 1), "ms denoise=", Fixed(t_dn - t_trace, 1), "ms");
     discard(rows);
-    discard(color);
-    discard(alike);
+    free!(color, alike);
     held.shared = (t_dn - t_bvh) * 0.001;
     Image { w, h, rgb, a, stats }
 }
@@ -4489,8 +4503,7 @@ fn hard_edges(sh: &Shaded, crease: Real, edges: &mut Vec<V3>) -> u32 {
         }
         last = *e;
     }
-    crate::math::discard(keys);
-    crate::math::discard(sides);
+    free!(keys, sides);
     (base / 3).u32_in()
 }
 
@@ -4558,7 +4571,7 @@ pub fn visibility(sc: &Scene) -> Visibility {
         }
         y = y.up();
     }
-    discard(bvh);
+    let_go(bvh);
     Visibility { w, h, pixels, bbox }
 }
 
@@ -4793,7 +4806,7 @@ fn denoise(mut t: Rows, w: usize, h: usize, spp: usize, threads: usize) -> Rows 
     let mut from = par_rows(h, 1, threads, &Work::Prep(&t, w, h));
     let mut more = Vec::new();
     for (r, q) in t.iter_mut().zip(from.iter_mut()) {
-        let q = std::mem::take(q);
+        let mut q = std::mem::take(q);
         let mut m = filled(w, 0.0f32);
         copy(&mut m, 0, &q, w.times(6), w);
         more.put(m);
@@ -4804,6 +4817,7 @@ fn denoise(mut t: Rows, w: usize, h: usize, spp: usize, threads: usize) -> Rows 
             copy(r, to.times(w), &q, k.times(w), w);
             k = k.up();
         }
+        free!(q);
     }
     let mut a = denoise_pass(&t, 4, &t, w, h, 1, threads);
     a = denoise_pass(&a, 0, &t, w, h, 2, threads);
@@ -4816,13 +4830,13 @@ fn denoise(mut t: Rows, w: usize, h: usize, spp: usize, threads: usize) -> Rows 
             set_pixel(r, x, w, c, v);
         }
     }
-    discard(from);
+    free!(from);
     let mut c = denoise_pass(&t, 0, &t, w, h, 1, threads);
     // The light in `t` is done with: its place takes the albedo, to free that.
     for (r, q) in t.iter_mut().zip(a.iter()) {
         copy(r, 0, q, 0, w.times(3));
     }
-    discard(a);
+    free!(a);
     let mut step = 2;
     while step < 16 {
         // Not the first, which would run blurred edges together.
@@ -4835,14 +4849,14 @@ fn denoise(mut t: Rows, w: usize, h: usize, spp: usize, threads: usize) -> Rows 
         }
         step = step.times(2);
     }
-    discard(more);
+    free!(more);
     for (r, q) in c.iter_mut().zip(t.iter()) {
         for x in 0..w {
             let c = pixel(r, x, w).hadamard(pixel(q, x, w).add(V3::splat(rl(0.2))));
             set_pixel(r, x, w, c, rl(0.0));
         }
     }
-    discard(t);
+    free!(t);
     c
 }
 
@@ -5050,6 +5064,7 @@ fn denoise_band(cur: &Rows, base: usize, t: &Rows, w: usize, h: usize, y0: usize
         }
         out.put(row);
     }
+    free!(sums);
     out
 }
 
@@ -5194,6 +5209,7 @@ fn render_row(ctx_ref: &Ctx, cam_ref: &Cam, seed: u64, w: usize, h: usize, spp: 
     if falls {
         strew(&ctx_ref.fall, &far, spp, w, y, &mut rc);
     }
+    free!(rough, far);
     rc
 }
 
