@@ -911,7 +911,7 @@ fn film(it: &mut Interp, chosen: &Vec<usize>, src: &str, o: &Opts, n: usize, fps
                 replace_by(&mut t.rest, m.dup());
                 coat::unbend(&mut t.rest, b);
             } else {
-                once(&mut it.scene.warn, cat!(name, t!(": changed after bind(), so the GLB has it as a still; bind last")));
+                once(&mut it.scene.warn, cat!(name, m!(": changed after bind(), so the GLB has it as a still; bind last")));
             }
         }
     }
@@ -983,7 +983,7 @@ fn film(it: &mut Interp, chosen: &Vec<usize>, src: &str, o: &Opts, n: usize, fps
         }
     }
     if !still.is_empty() && k > 1 {
-        once(&mut it.scene.warn, cat!(t!("the GLB has these as stills, for their shape changes over the frames:"), still));
+        once(&mut it.scene.warn, cat!(m!("the GLB has these as stills, for their shape changes over the frames:"), still));
     }
     free!(still);
     bad.map(|_| (takes, spans))
@@ -1000,7 +1000,7 @@ fn animated(it: &mut Interp, chosen: &Vec<usize>, src: &str, o: &Opts, n: usize,
             it.scene.log.put(cat!(w!("clip "), &c.name, w!(": "), G(rl(c.n.minus(1).f64()) / fps.f64(), false), if c.loops { " s, repeats, " } else { " s, " }, Fixed(c.speed, 2), w!(" m/s")));
         }
         if c.open >= rl(0.002) {
-            once(&mut it.scene.warn, cat!(w!("clip "), &c.name, t!(" does not end as it starts: end it on its first pose, or tell clips(once=[\""), &c.name, w!("\"])")));
+            once(&mut it.scene.warn, cat!(w!("clip "), &c.name, m!(" does not end as it starts: end it on its first pose, or tell clips(once=[\""), &c.name, w!("\"])")));
         }
     }
     // Another file has the clips too.
@@ -1096,7 +1096,7 @@ fn left_out(sc: &mut Scene, chosen: &Vec<usize>) {
         }
     }
     if n > 0 {
-        put!(left, t!(": add --scene to write all parts"));
+        put!(left, m!(": add --scene to write all parts"));
         sc.warn.put(left);
     }
 }
@@ -1237,14 +1237,14 @@ fn eval_with(mut it: &mut Interp, chosen: &mut Vec<usize>, mut written: &mut Vec
     let sc = &it.scene;
     let mut warns = if o.quiet { found } else { warnings(sc, found) };
     if sc.has_coat_map() && o.outs.iter().any(|p| ends_with_ci(p, ".glb")) {
-        warns.put(t!("GLB export omits clearcoat_tex").text());
+        warns.put(cat!(m!("GLB export omits clearcoat_tex")));
     }
     if !o.outs.is_empty() && picked(sc, &chosen).iter().any(|p| p.1.mat.fur().map_or(false, |f| f.num[7] <= rl(0.0))) {
         warns.put(cat!(m!("fur() shows in renders only: the file has the part without its strands. fur(export=true) puts them in")));
     }
     let r = &sc.render;
     if r.fast && !o.renders.is_empty() && (r.shutter > rl(0.0) || sc.air.much > rl(0.0) || sc.camera.aperture > rl(0.0)) {
-        warns.put(t!("--fast draws no motion blur, lens blur, snow or rain").text());
+        warns.put(cat!(m!("--fast draws no motion blur, lens blur, snow or rain")));
     }
     let mut pj = String::new();
     let mut lines: Vec<Line> = Vec::new();

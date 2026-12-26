@@ -2917,7 +2917,7 @@ pub fn surface_net(dims: [usize; 3], step: [usize; 3], votes: &Vec<u8>, dist: &V
 pub fn voxel(size: Real, long: Real, warn: &mut Vec<String>) -> Real {
     let least = long / 128.0;
     if size < least {
-        warn.put(t!("voxel_size is too fine, 1/128 of the part is used").text());
+        warn.put(cat!(m!("voxel_size is too fine, 1/128 of the part is used")));
         return least;
     }
     size
@@ -3006,7 +3006,7 @@ pub fn remesh(m: &Mesh, size: Real, warn: &mut Vec<String>) -> Result<BoxMesh, F
     out.look_of(m);
     for p in out.verts.iter_mut() { *p = p.mul(h).add(center); }
     if thin {
-        warn.put(t!("remesh: what is thinner than a voxel is lost or swollen").text());
+        warn.put(cat!(m!("remesh: what is thinner than a voxel is lost or swollen")));
     }
     Ok(out)
 }
