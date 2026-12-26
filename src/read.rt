@@ -402,7 +402,8 @@ impl<'a> Gltf<'a> {
         }
         while out.len() < count {
             let x = |k: usize| if k < n { number(b, i.wrapping_add(size.wrapping_mul(k)), t, false) / top } else { rl(0.0) };
-            out.put(v3(x(0), x(1), x(2)));
+            // Two are a UV, as `More::uv` has them: here v runs down.
+            out.put(if n == 2 { v3(x(0), 1.0 - x(1), rl(1.0)) } else { v3(x(0), x(1), x(2)) });
             i = i.wrapping_add(step);
         }
         out
@@ -456,14 +457,9 @@ impl<'a> Gltf<'a> {
         }
         let ok = !m.verts.is_empty() && !ids.is_empty();
         free!(ids);
-        let (mut vt, mut on) = (Vec::new(), Vec::new());
-        for t in &self.values(j.int(of, k!("TEXCOORD_0")), 2) {
-            vt.put(v3(t.x, 1.0 - t.y, rl(1.0)));
-        }
-        if vt.len() == m.verts.len() {
-            for f in &m.faces {
-                crate::uv::face(f, f, &m.verts, &vt, &mut on);
-            }
+        let (mut vt, mut on) = (self.values(j.int(of, k!("TEXCOORD_0")), 2), Vec::new());
+        for f in if vt.is_empty() { &[] } else { m.faces.as_slice() } {
+            crate::uv::face(m, f, f, &vt, &mut on);
         }
         free!(vt);
         m.mat.set(None, on);

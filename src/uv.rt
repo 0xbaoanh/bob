@@ -90,7 +90,7 @@ impl Mesh {
             three_more(out, corners(&vs, c));
             if s.is_empty() || same(s, j, out, at) {
                 three_more(out, three(s, j.plus(3)));
-            } else if !halves(s, j, out, at) && !halves(s, j.wrapping_sub(6), out, at) {
+            } else {
                 j = near.look(at, out);
             }
             j = j.plus(6);
@@ -135,24 +135,6 @@ impl Mesh {
 #[inline(never)]
 fn same(s: &[V3], j: usize, out: &[V3], at: usize) -> bool {
     (at..out.len()).all(|i| s.get(j.plus(i.minus(at))) == out.get(i))
-}
-
-/// Adds the (u, v) of the corners at `out[at]` to `out` if they are three of the quad that the triangles at `s[j]`
-/// and after it are, which was cut along the other diagonal.
-#[inline(never)]
-fn halves(s: &[V3], j: usize, out: &mut Vec<V3>, at: usize) -> bool {
-    let k = j.wrapping_add(6);
-    if s.get(j) != s.get(k) || s.get(j.wrapping_add(2)) != s.get(k.wrapping_add(1)) {
-        return false;
-    }
-    let mut got = [V3::zero(); 3];
-    for (i, g) in got.iter_mut().enumerate() {
-        let q = out.get(at.plus(i)).copied();
-        let Some(i) = [j, j.wrapping_add(1), j.wrapping_add(2), k.wrapping_add(2)].into_iter().find(|i| q.is_some() && s.get(*i).copied() == q) else { return false };
-        *g = get(s, i.wrapping_add(3));
-    }
-    three_more(out, got);
-    true
 }
 
 /// Finds the triangle of `s`, as `More::uv` has them, at a point.
@@ -232,13 +214,18 @@ impl<'a> Near<'a> {
     }
 }
 
-/// Adds the triangles of face `f`, with their points and the UVs that `g` gives it of `vt`, to `out`.
-pub fn face(f: &Vec<u32>, g: &Vec<u32>, vs: &Vec<V3>, vt: &Vec<V3>, out: &mut Vec<V3>) {
-    let ok = f.len() == g.len() && g.iter().all(|i| (*i as usize) < vt.len());
-    for i in 0..f.len().saturating_sub(2).times(6) {
+/// Adds the triangles that face `f` of `m` is cut into, with their points and the UVs that `g` gives it of `vt`, to `out`.
+#[inline(never)]
+pub fn face(m: &Mesh, f: &Vec<u32>, g: &Vec<u32>, vt: &Vec<V3>, out: &mut Vec<V3>) {
+    let n = f.len();
+    let ok = n == g.len() && g.iter().all(|i| (*i as usize) < vt.len());
+    // As `tri_mesh` does, or finding them takes long.
+    let from = if n == 4 && quad_split(m, f) == 2 { 1 } else { 0 };
+    for i in 0..n.saturating_sub(2).times(6) {
         // A fan: corners 0, k + 1 and k + 2.
         let c = if i % 3 == 0 { 0 } else { (i / 6).plus(i % 3) };
-        out.put(if i % 6 < 3 { get(vs, *f.at(c) as usize) } else if ok { get(vt, *g.at(c) as usize) } else { V3::zero() });
+        let c = if n == 4 { c.plus(from) & 3 } else { c };
+        out.put(if i % 6 < 3 { get(&m.verts, *f.at(c) as usize) } else if ok { get(vt, *g.at(c) as usize) } else { V3::zero() });
     }
 }
 

@@ -1487,7 +1487,7 @@ fn load_mesh(data: &Vec<u8>, stl: bool, f: &mut read::Loaded, m: &mut Mesh) {
                     if !vt.is_empty() {
                         let mut g = line_face(line, vt.len(), 1);
                         has = has || !g.is_empty();
-                        uv::face(&f, &g, &m.verts, &vt, &mut on);
+                        uv::face(m, &f, &g, &vt, &mut on);
                         free!(g);
                     }
                     m.faces.put(f);

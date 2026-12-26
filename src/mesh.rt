@@ -792,7 +792,7 @@ fn bends(a: V3, b: V3, n: V3, l: Real) -> bool {
 
 /// warped_quad of quad f, or FLAT for one that is convex and planar with no corner on a side.
 #[inline(never)]
-fn quad_split(m: &Mesh, f: &Vec<u32>) -> usize {
+pub fn quad_split(m: &Mesh, f: &Vec<u32>) -> usize {
     let p0 = (*m.verts.at((*f.at(0)) as usize));
     let p1 = (*m.verts.at((*f.at(1)) as usize));
     let p2 = (*m.verts.at((*f.at(2)) as usize));
