@@ -3508,36 +3508,57 @@ fn reach(tris: &Vec<Tri>, c: V3, n: V3) -> Real {
     out
 }
 
-/// Whether two colours differ by more than a tenth or so.
+/// Mixes what is in `of` into `h`, the first if `near` only to about a tenth.
 #[inline(never)]
-fn unlike(a: V3, b: V3) -> bool {
-    a.sub(b).len2() > 0.003 * a.add(b).len2()
+fn tally(h: &mut u64, of: &[V3], mut near: bool) {
+    for v in of {
+        calm();
+        let c = v.mul(rl(if near { 1.1e15 } else { 0.0 }));
+        *h = crate::rig::mix(*h, c.sub(c.sub(*v)));
+        near = false;
+    }
+}
+
+/// A number for what a scene has but where its parts and its camera are.
+#[inline(never)]
+fn tells(s: &Scene) -> u64 {
+    let (mut h, w) = (0, &s.world);
+    tally(&mut h, &[w.top.add(w.horizon).mul(w.strength).add(w.sun_color.mul(w.sun_strength)), w.sun_dir.add(V3::splat(w.hdri_rot))], true);
+    for l in &s.lights {
+        tally(&mut h, &[l.color.mul(l.power), l.pos, l.dir], true);
+    }
+    for t in &s.tex {
+        // The names of pictures.
+        for b in t.bytes() {
+            calm();
+            h = crate::rig::mix(h, V3::splat(rl(f64::from(b))));
+        }
+    }
+    for (_, p) in &s.parts {
+        let m = &p.mat;
+        tally(&mut h, &[m.color.add(m.color2).add(V3::splat(m.alpha)).add(m.emissive.mul(m.emission_strength)), v3(m.shader_scale, m.snow + m.lit, m.tscale + p.verts.len().f64())], true);
+        tally(&mut h, m.uv(), false);
+    }
+    h
 }
 
 /// How far, in pixels, what a picture shows goes on it from the scene `a` to the scene `b`, which are alike but for
 /// their time; more than 1e4 if that cannot be told.
 #[inline(never)]
 pub fn travel(a: &Scene, b: &Scene, held: &Held) -> Real {
-    let (rs, v, z) = (&a.render, &a.world, &b.world);
-    // What moves by itself, or lights that go on, off or elsewhere; or it is not known yet where the camera is.
-    let mut much = held.hi.x < held.lo.x && !a.camera.set || a.parts.len() != b.parts.len() || a.lights.len() != b.lights.len() || a.air.much + a.air.wind.len2() > rl(0.0);
-    let mut far = v.sun_dir.sub(z.sun_dir).len2() + (v.hdri_rot - z.hdri_rot).abs();
-    for (p, q) in a.lights.iter().zip(b.lights.iter()) {
-        calm();
-        far = far + p.pos.sub(q.pos).len2() + p.dir.sub(q.dir).len2();
-        much |= unlike(p.color.mul(p.power), q.color.mul(q.power));
+    // What moves by itself, or looks or lights that change; or it is not known yet where the camera is.
+    if held.hi.x < held.lo.x && !a.camera.set || a.air.much + a.air.wind.len2() > rl(0.0) || tells(a) != tells(b) {
+        return rl(1e9);
     }
-    let sky = |w: &World| w.top.add(w.horizon).mul(w.strength).add(w.sun_color.mul(w.sun_strength));
-    much |= unlike(sky(v), sky(z));
-    let shows = |m: &Material| m.color.add(V3::splat(rl(0.1))).mul(m.alpha).add(m.emissive.mul(m.emission_strength));
-    let (w, h) = (rl(rs.width.max(8).f64()), rl(rs.height.max(8).f64()));
+    let rs = &a.render;
+    let (w, h) = (rl(rs.width.f64()), rl(rs.height.f64()));
     let none = Vec::new();
     let (c, d) = (frame_camera(a, &none, held.lo, held.hi, w / h), frame_camera(b, &none, held.lo, held.hi, w / h));
     let mut most = rl(0.0);
     let mut go = |p: V3, q: V3, all: bool| {
         let v = c.see(wide(p.sub(c.pos)), rl(1.0));
         // What stands still counts where it is seen.
-        if all || v.z < rl(1e3) && v.x.abs() * h < 1.2 * w && v.y.abs() < rl(1.2) {
+        if all || v.x.abs() * h < 1.2 * w && v.y.abs() < rl(1.2) {
             let v = v.sub(d.see(wide(q.sub(d.pos)), rl(1.0)));
             most = fmax(most, v.x * v.x + v.y * v.y);
         }
@@ -3549,14 +3570,10 @@ pub fn travel(a: &Scene, b: &Scene, held: &Held) -> Real {
         go(p, p, true);
     }
     for ((_, p), (_, q)) in a.parts.iter().zip(b.parts.iter()) {
-        much |= p.verts.len() != q.verts.len() || unlike(shows(&p.mat), shows(&q.mat));
         for (u, v) in p.verts.iter().zip(q.verts.iter()) {
             calm();
             go(*u, *v, u != v);
         }
-    }
-    if much || far > rl(0.0) {
-        return rl(1e9);
     }
     most.sqrt() * h * 0.5
 }
