@@ -4494,7 +4494,9 @@ pub fn render(sc: &Scene, parts: &Vec<&Mesh>, clock: &(dyn Fn(std::time::Instant
         let cam_ref = &cam;
         let seed = sc.render.seed.wrapping_add((moment as u64).wrapping_mul(0x5851_F42D_4C95_7F2D));
         let traced = if ctx.exp > rl(0.0) && spp > SOME && !ctx.part && ctx.fall.is_empty() {
-            two_passes(&mut ctx, cam_ref, seed, w, h, spp, aspect, threads)
+            // A film gets a little less: its pictures share what is left of the noise.
+            let less = if rs.frames > rl(1.0) { spp / 11 } else { 0 };
+            two_passes(&mut ctx, cam_ref, seed, w, h, spp.minus(less), aspect, threads)
         } else {
             trace_rows(&ctx, cam_ref, seed, w, h, spp, aspect, threads, None, rl(0.0))
         };
