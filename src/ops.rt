@@ -1195,9 +1195,10 @@ fn chain_edge(es: &Vec<(V3, V3, V3, V3)>, ws: &Vec<(Real, Real)>, code: usize, q
 #[inline(never)]
 fn chain_cutter(es: &Vec<(V3, V3, V3, V3)>, ws: &Vec<(Real, Real)>, ch: &Vec<usize>, closed: bool, segs: usize, fill: bool, run: [Real; 2]) -> Option<BoxMesh> {
     let nc = ch.len();
-    // On an edge shorter than the two runs in which a fill narrows, they meet where the fill is as much thinner.
+    // The two runs in which a fill narrows take at most 3/4 of its edge, and it is as much thinner on a short one: else they
+    // cross, and nearer to each other they leave slivers.
     let (from, to, _, _) = (*es.at((*ch.at(0)) / 2));
-    let k = if fill { fmin(rl(1.0), from.sub(to).len() * -0.98 / fmin(run[0] + run[1], rl(-1e-300))) } else { rl(1.0) };
+    let k = if fill { fmin(rl(1.0), from.sub(to).len() * -0.75 / fmin(run[0] + run[1], rl(-1e-300))) } else { rl(1.0) };
     let run = run.map(|r| r * k);
     let mut rings: Vec<Vec<V3>> = Vec::new();
     // The edge before: the last one, round a loop, its faces in the order of the first's.
