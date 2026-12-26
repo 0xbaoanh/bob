@@ -477,7 +477,7 @@ impl Mesh {
         for f in &self.faces {
             for i in 2..f.len() {
                 let [a, b, c] = [*f.at(0), *f.at(i.minus(1)), *f.at(i)].map(|j| *self.verts.at(j as usize));
-                v += a.sub(o).dot(tri_normal(a, b, c));
+                v += a.sub(o).dot(b.sub(a).cross(c.sub(a)));
             }
         }
         if v < rl(0.0) { self.invert(); }
@@ -763,7 +763,7 @@ pub fn tri_volume(vs: &Vec<V3>, ts: &Vec<[u32; 3]>) -> Real {
     let mut v = rl(0.0);
     for t in ts {
         let [a, b, c] = t.map(|i| *vs.at(i as usize));
-        v += a.sub(o).dot(tri_normal(a, b, c));
+        v += a.sub(o).dot(b.sub(a).cross(c.sub(a)));
     }
     v / 6.0
 }
