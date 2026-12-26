@@ -90,7 +90,7 @@ impl Mesh {
             three_more(out, corners(&vs, c));
             if s.is_empty() || same(s, j, out, at) {
                 three_more(out, three(s, j.plus(3)));
-            } else {
+            } else if !halves(s, j, out, at) && !halves(s, j.wrapping_sub(6), out, at) {
                 j = near.look(at, out);
             }
             j = j.plus(6);
@@ -135,6 +135,24 @@ impl Mesh {
 #[inline(never)]
 fn same(s: &[V3], j: usize, out: &[V3], at: usize) -> bool {
     (at..out.len()).all(|i| s.get(j.plus(i.minus(at))) == out.get(i))
+}
+
+/// Adds the (u, v) of the corners at `out[at]` to `out` if they are three of the quad that the triangles at `s[j]`
+/// and after it are, which was cut along the other diagonal.
+#[inline(never)]
+fn halves(s: &[V3], j: usize, out: &mut Vec<V3>, at: usize) -> bool {
+    let k = j.wrapping_add(6);
+    if s.get(j) != s.get(k) || s.get(j.wrapping_add(2)) != s.get(k.wrapping_add(1)) {
+        return false;
+    }
+    let mut got = [V3::zero(); 3];
+    for (i, g) in got.iter_mut().enumerate() {
+        let q = out.get(at.plus(i)).copied();
+        let Some(i) = [j, j.wrapping_add(1), j.wrapping_add(2), k.wrapping_add(2)].into_iter().find(|i| q.is_some() && s.get(*i).copied() == q) else { return false };
+        *g = get(s, i.wrapping_add(3));
+    }
+    three_more(out, got);
+    true
 }
 
 /// Finds the triangle of `s`, as `More::uv` has them, at a point.

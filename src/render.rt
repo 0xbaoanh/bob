@@ -2733,8 +2733,8 @@ fn trace(c: &Ctx, mut o: V3, mut d: V3, rng: &mut Rng, st: &mut Stack) -> (V3, V
         let raw = &(*c.mats.at(s.mat));
         let eps = 1e-5 * (1.0 + s.p.len());
         // Alpha cutout / blend: passing straight through is not a bounce and
-        // leaves emission and denoiser guides for the surface behind it.
-        let alpha = clamp(raw.alpha, rl(0.0), rl(1.0));
+        // leaves emission and denoiser guides for the surface behind it. The strands on a part have none.
+        let alpha = if s.on.0 < STRAND { clamp(raw.alpha, rl(0.0), rl(1.0)) } else { rl(1.0) };
         if alpha < rl(1.0) && (alpha <= rl(0.0) || rng.f() >= alpha) {
             if passes >= 64 {
                 break;

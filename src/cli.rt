@@ -1415,6 +1415,11 @@ fn load_file(path: String) -> Result<read::Loaded, Fail> {
         if k > 1 {
             finish(m, rl(0.0), &mut f.why);
         }
+        // Its UVs go on its triangles, however its faces are cut into them.
+        if f.why.is_empty() {
+            m.hold();
+            m.drape(None);
+        }
     }
     free!(data);
     if f.why.is_empty() { Ok(all) } else { Err(words!(f.path, f.why)) }
@@ -1504,9 +1509,6 @@ fn load_mesh(data: &Vec<u8>, stl: bool, f: &mut read::Loaded, m: &mut Mesh) {
     finish(m, rl(1.0), why);
     if has && why.is_empty() {
         m.mat.set(None, on);
-        // On its triangles, however its faces are cut into them.
-        m.hold();
-        m.drape(None);
     }
 }
 
