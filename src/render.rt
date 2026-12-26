@@ -185,7 +185,7 @@ fn area(b: [f32; 6]) -> Real {
 /// The ray (o, d) against the triangles of a quad, as lanes: a bit for each that it meets before
 /// tbest (Moller-Trumbore), and u, v and t of each in `at` when it meets any.
 #[inline(never)]
-fn meet(qd: &Quad, o: V3, d: V3, tbest: Real, at: &mut [f64x4; 3]) -> u64 {
+fn meet(qd: &Quad, o: V3, d: V3, tbest: Real, at: &mut [f64x4; 4]) -> u64 {
     let p = &qd.p;
     let (dx, dy, dz) = (f64x4::splat(d.x.get()), f64x4::splat(d.y.get()), f64x4::splat(d.z.get()));
     let (pvx, pvy, pvz) = (dy * p[8] - dz * p[7], dz * p[6] - dx * p[8], dx * p[7] - dy * p[6]);
@@ -200,7 +200,7 @@ fn meet(qd: &Quad, o: V3, d: V3, tbest: Real, at: &mut [f64x4; 3]) -> u64 {
     let ok = det.abs().simd_gt(f64x4::splat(1e-14)) & u.simd_ge(zero) & v.simd_ge(zero) & (u + v).simd_le(one) & tt.simd_gt(f64x4::splat(1e-7)) & tt.simd_lt(f64x4::splat(tbest.get()));
     let bits = ok.to_bitmask();
     if bits != 0 {
-        *at = [u, v, tt];
+        *at = [u, v, tt, id];
     }
     bits
 }
@@ -558,7 +558,7 @@ impl Bvh {
     fn traverse(&self, o: V3, d: V3, tmax: Real, shadow: Option<(&Vec<bool>, &Vec<Material>)>, tr: &mut V3, stack: &mut Stack) -> Option<Hit> {
         let mut ray = Ray::new(o, d, tmax);
         stack[0] = (0, -1.0);
-        let mut at = [f64x4::splat(0.0); 3];
+        let mut at = [f64x4::splat(0.0); 4];
         let mut best: Option<Hit> = None;
         // How far to look, and the nearest hit so far: how far off it counts as, coarsely, and which triangle.
         let mut tbest = tmax;
@@ -575,7 +575,7 @@ impl Bvh {
                     let qd = &(*self.quads.at(g));
                     let mut bits = meet(qd, o, d, tbest, &mut at);
                     if bits != 0 {
-                        let (ua, va, ta) = (at[0].to_array(), at[1].to_array(), at[2].to_array());
+                        let (ua, va, ta, front) = (at[0].to_array(), at[1].to_array(), at[2].to_array(), at[3].to_array());
                         while bits != 0 {
                             let j = bits.trailing_zeros() as usize;
                             bits &= bits.wrapping_sub(1);
@@ -588,8 +588,7 @@ impl Bvh {
                                         // the table under it, a ray enters the one, and does not leave
                                         // the other into a gap that is not there. Of two alike, it meets
                                         // the later part, as if that lay on top, whatever the tree.
-                                        let t = self.tris.at(k);
-                                        let far = tt * if t.e1.cross(t.e2).dot(d) < rl(0.0) { 1.0 - 1e-9 } else { 1.0 + 1e-9 };
+                                        let far = tt * if front[j % 4] > 0.0 { 1.0 - 1e-9 } else { 1.0 + 1e-9 };
                                         let was = qd.was[j % 4];
                                         // Without the last 19 bits, equal is what differs by a ten billionth.
                                         let cell = far.get().to_bits() >> 19;
