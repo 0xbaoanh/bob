@@ -1120,7 +1120,10 @@ fn path_key(path: &str) -> u64 {
     use std::os::{fd::AsRawFd, linux::fstat, unix::fs::OpenOptionsExt};
     let mut stat = [0u8; 144];
     // Opened only for its place (O_PATH), which needs no right to read it and does not wait at a pipe.
-    let there = opened(std::fs::OpenOptions::new().read(true).custom_flags(1 << 21), path).is_ok_and(|f| fstat(f.as_raw_fd() as u32, &mut stat) == 0);
+    let there = match opened(std::fs::OpenOptions::new().read(true).custom_flags(1 << 21), path) {
+        Ok(f) => fstat(f.as_raw_fd() as u32, &mut stat) == 0,
+        Err(_) => false,
+    };
     // The disk and the number of the file on it come first.
     let name = if there { &stat[..16] } else { path.as_bytes() };
     name.iter().fold(5381, |h: u64, b| (h ^ *b as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29))
